@@ -52,6 +52,8 @@ PAGE = 100
 # every cycle, and the whole 90-day API window once a day.
 RECENT_DAYS = 14
 WINDOW_DAYS = 89
+# Full-history reads go in windows this long; a longer since..before range is refused.
+HISTORY_DAYS = 30
 # After the OAuth callback, poll for the in-app approval this often, for this long.
 APPROVAL_POLL_SECONDS = 5
 APPROVAL_POLL_WINDOW = 15 * 60
@@ -454,13 +456,15 @@ def reconcile():
 # --- sync loop -----------------------------------------------------------------------
 
 
-def fetch_transactions(account_id, since):
+def fetch_transactions(account_id, since, before=None):
     cursor = since
     total = 0
     while True:
         params = {"account_id": account_id, "limit": PAGE, "expand[]": "merchant"}
         if cursor:
             params["since"] = cursor
+        if before:
+            params["before"] = before
         txs = monzo("/transactions", params)["transactions"]
         for tx in txs:
             tx.setdefault("account_id", account_id)
@@ -469,6 +473,24 @@ def fetch_transactions(account_id, since):
         if len(txs) < PAGE:
             return total
         cursor = txs[-1]["id"]
+
+
+def fetch_history(account):
+    """Every transaction since the account opened. Monzo refuses a long since..before
+    range (bad_request.invalid_time_range), so walk it in HISTORY_DAYS windows."""
+    utc = dt.timezone.utc
+    start = dt.datetime.fromisoformat(
+        (account.get("created") or "2015-01-01T00:00:00Z").replace("Z", "+00:00")
+    ).astimezone(utc)
+    now = dt.datetime.now(utc)
+    total = 0
+    while start < now:
+        end = min(start + dt.timedelta(days=HISTORY_DAYS), now + dt.timedelta(minutes=1))
+        total += fetch_transactions(
+            account["id"], start.strftime("%Y-%m-%dT%H:%M:%SZ"), end.strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        start = end
+    return total
 
 
 def iso_days_ago(days):
@@ -509,10 +531,9 @@ def cycle():
     for account in accounts:
         store.set(f"pots:{account['id']}", monzo("/pots", {"current_account_id": account["id"]})["pots"])
         if first:
-            # Full history is readable only for 5 minutes after approval. Without `since`
-            # Monzo returns only about the last 30 days, so start at the account's opening.
+            # Full history is readable only for 5 minutes after approval.
             try:
-                n = fetch_transactions(account["id"], account.get("created") or "2015-01-01T00:00:00Z")
+                n = fetch_history(account)
                 log(f"{account['id']}: fetched full history, {n} transactions")
                 continue
             except ApiError as e:

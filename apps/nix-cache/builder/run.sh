@@ -10,6 +10,12 @@
 # read /secrets.
 set -euo pipefail
 
+# The Kata guest starts with RLIMIT_NOFILE 2^30, and gawk 5.4 sizes its pipe table from
+# it: every `print | cmd` tries to allocate 16 GiB and is OOM-killed. glibc's build then
+# never gets Versions.def and remakes it forever (glibc-locales looped until the 4h
+# deadline). Builds inherit this limit through nix.
+ulimit -n 1048576
+
 REPO_HTTPS=https://github.com/member87/nixos.git
 REPO_SSH=git@github.com:member87/nixos.git
 CACHE=jackhumes

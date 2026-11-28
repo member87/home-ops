@@ -1,0 +1,53 @@
+---
+# The bridge UI has no login of its own: Tiny Auth in front of every route, the Monzo
+# OAuth callback included (the browser returning from Monzo carries the Tiny Auth cookie).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: tinyauth-forwardauth
+  namespace: sure
+spec:
+  forwardAuth:
+    address: http://tinyauth.tinyauth.svc.cluster.local:3000/api/auth/traefik
+    trustForwardHeader: true
+    authResponseHeaders:
+      - Remote-User
+      - Remote-Groups
+      - Remote-Name
+      - Remote-Email
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sure-monzo
+  namespace: sure
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`sure-monzo.lab.jackhumes.com`)
+      kind: Rule
+      middlewares:
+        - name: tinyauth-forwardauth
+      services:
+        - name: sure-monzo
+          port: 8080
+  tls:
+    secretName: sure-monzo-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sure-monzo-http
+  namespace: sure
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`sure-monzo.lab.jackhumes.com`)
+      kind: Rule
+      middlewares:
+        - name: redirect-https
+      services:
+        - name: sure-monzo
+          port: 8080

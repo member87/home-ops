@@ -367,6 +367,8 @@ data:
               sealed_secrets_controller_http_requests_total|\
               sealed_secrets_controller_unseal_errors_total|\
               sealed_secrets_controller_unseal_requests_total|\
+              sure_monzo_authorized|\
+              sure_monzo_last_success_timestamp_seconds|\
               tailscale_peer_active|\
               tailscale_peer_(rx|tx)_bytes_total|\
               target_info|\

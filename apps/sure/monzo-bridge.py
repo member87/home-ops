@@ -509,9 +509,10 @@ def cycle():
     for account in accounts:
         store.set(f"pots:{account['id']}", monzo("/pots", {"current_account_id": account["id"]})["pots"])
         if first:
-            # Full history is readable only for 5 minutes after approval.
+            # Full history is readable only for 5 minutes after approval. Without `since`
+            # Monzo returns only about the last 30 days, so start at the account's opening.
             try:
-                n = fetch_transactions(account["id"], None)
+                n = fetch_transactions(account["id"], account.get("created") or "2015-01-01T00:00:00Z")
                 log(f"{account['id']}: fetched full history, {n} transactions")
                 continue
             except ApiError as e:

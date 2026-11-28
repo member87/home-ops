@@ -1,0 +1,138 @@
+---
+# Monzo -> Sure bridge (monzo-bridge.py): reads the owner's Monzo accounts through the
+# Monzo Developer API and writes transactions and balances into Sure through its API.
+# UI at https://sure-monzo.lab.jackhumes.com (Tiny Auth) to connect Monzo and map accounts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sure-monzo
+  namespace: sure
+  labels:
+    app: sure-monzo
+spec:
+  replicas: 1   # Monzo allows one access token per client and user; the state volume is RWO.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sure-monzo
+  template:
+    metadata:
+      labels:
+        app: sure-monzo
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9102"
+        prometheus.io/path: /metrics
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          image: python:3.15-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -u
+            - -B
+            - /scripts/monzo-bridge.py
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+            - containerPort: 9102
+              name: metrics
+              protocol: TCP
+          env:
+            - name: MONZO_REDIRECT_URI
+              value: https://sure-monzo.lab.jackhumes.com/callback
+            - name: SURE_URL
+              value: http://sure.sure.svc.cluster.local:3000
+            - name: SURE_HOST
+              value: sure.lab.jackhumes.com
+            - name: SYNC_SECONDS
+              value: "900"
+            - name: DB_PATH
+              value: /data/bridge.db
+            - name: MONZO_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: sure-monzo-secret
+                  key: MONZO_CLIENT_ID
+            - name: MONZO_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sure-monzo-secret
+                  key: MONZO_CLIENT_SECRET
+            # Sure API key (read_write) of the owner's Sure user.
+            - name: SURE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sure-monzo-secret
+                  key: SURE_API_KEY
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 192Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            # Tokens, fetched Monzo transactions and the record of what went into Sure.
+            - name: state
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: sure-monzo-bridge
+        - name: state
+          persistentVolumeClaim:
+            claimName: sure-monzo-state
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sure-monzo
+  namespace: sure
+  labels:
+    app: sure-monzo
+spec:
+  selector:
+    app: sure-monzo
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+  type: ClusterIP

@@ -30,3 +30,20 @@ spec:
   resources:
     requests:
       storage: 5Gi
+---
+# Monzo bridge state: OAuth tokens (the refresh token rotates on every use, so losing this
+# means reconnecting), fetched Monzo transactions and what was written to Sure.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent   # bound PVC specs are immutable; create-only
+  name: sure-monzo-state
+  namespace: sure
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 1Gi

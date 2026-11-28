@@ -11,3 +11,16 @@ spec:
     kind: ClusterIssuer
   dnsNames:
     - sure.lab.jackhumes.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sure-monzo-cert
+  namespace: sure
+spec:
+  secretName: sure-monzo-tls
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer
+  dnsNames:
+    - sure-monzo.lab.jackhumes.com

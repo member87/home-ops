@@ -1,0 +1,94 @@
+# Grafana alert rules for sure, applied by the grafana Terrakube workspace
+# (terraform/grafana/alerting.tf). Every alerts/*.yaml here joins one rule group named
+# "sure" in the Alerts folder; the rule fields are Grafana's file-provisioning format.
+rules:
+  # Monzo asks for in-app re-approval every 90 days; until then nothing syncs.
+  - uid: sure-monzo-unauthorized
+    title: Sure Monzo Bridge Needs Approval
+    condition: C
+    data:
+      - refId: A
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: prometheus
+        model:
+          expr: sure_monzo_authorized
+          refId: A
+      - refId: B
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: __expr__
+        model:
+          expression: A
+          refId: B
+          type: reduce
+          reducer: last
+      - refId: C
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: __expr__
+        model:
+          expression: B
+          refId: C
+          type: threshold
+          conditions:
+            - evaluator:
+                params:
+                  - 1
+                type: lt
+    noDataState: OK
+    execErrState: OK
+    for: 30m
+    annotations:
+      summary: Monzo stopped sharing data with Sure
+      description: The Monzo bridge cannot read Monzo (Monzo asks for approval again every 90 days). Open https://sure-monzo.lab.jackhumes.com, press Reconnect Monzo and approve in the Monzo app.
+    labels:
+      severity: critical
+  - uid: sure-monzo-sync-stale
+    title: Sure Monzo Sync Stale
+    condition: C
+    data:
+      - refId: A
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: prometheus
+        # Only while authorized: an unapproved bridge is the alert above.
+        model:
+          expr: (time() - sure_monzo_last_success_timestamp_seconds) and on () (sure_monzo_authorized == 1)
+          refId: A
+      - refId: B
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: __expr__
+        model:
+          expression: A
+          refId: B
+          type: reduce
+          reducer: last
+      - refId: C
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: __expr__
+        model:
+          expression: B
+          refId: C
+          type: threshold
+          conditions:
+            - evaluator:
+                params:
+                  - 21600
+                type: gt
+    noDataState: OK
+    execErrState: OK
+    for: 10m
+    annotations:
+      summary: Monzo has not synced into Sure for 6 hours
+      description: The last complete Monzo sync was {{ humanizeDuration $values.B.Value }} ago. The bridge UI (https://sure-monzo.lab.jackhumes.com) and `kubectl -n sure logs deploy/sure-monzo` show the error.
+    labels:
+      severity: warning

@@ -28,3 +28,10 @@ data:
   AUTH_LOCAL_LOGIN_ENABLED: "false"
   AUTH_LOCAL_ADMIN_OVERRIDE_ENABLED: "false"
   AUTH_JIT_MODE: "create_and_link"
+  # Transaction categorisation by Jev (TypeSafe's decision model) through OpenRouter; the
+  # key (its own OpenRouter key with a credit limit, not Jevil's) is JEV_API_KEY in
+  # sure-secrets. Each transaction's description, amount and merchant go to OpenRouter and
+  # TypeSafe, and only once an admin has turned AI on in Sure.
+  CATEGORIZATION_PROVIDER: "jev"
+  JEV_ENDPOINT: "https://openrouter.ai/api/alpha/decisions"
+  JEV_MODEL: "~typesafe/jev-latest"

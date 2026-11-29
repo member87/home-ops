@@ -76,6 +76,8 @@ T212_REFRESH_SECONDS = 3600
 T212_MATCH_DAYS = 4
 T212_HOLD_SECONDS = 2 * 3600
 CASH_ISA = "t212_cash_isa"
+# Sure tag on both sides of a payment between two of the owner's Monzo accounts.
+INTERNAL_TAG = "Monzo transfer"
 
 wake = threading.Event()
 heartbeat = {"at": time.time()}
@@ -428,10 +430,58 @@ def push_all():
                 mirror = dict(entry, amount=pounds(-Decimal(entry["amount"]) * 100))
                 writer.push(f"{pot_target}:{tx['id']}:pot", pot_target, f"{tx['id']}:pot", mirror)
     push_cash_isa(writer, mapping, pots)
+    tag_internal(mapping)
     if writer.writes:
         store.set("last_write_at", time.time())
         log(f"wrote {writer.writes} change(s) to Sure")
     return writer.writes
+
+
+def internal_tag_id():
+    tag = store.get("internal_tag_id")
+    if not tag:
+        tags = sure("GET", "/api/v1/tags")
+        tag = next((t["id"] for t in tags if t["name"] == INTERNAL_TAG), None)
+        tag = tag or sure("POST", "/api/v1/tags", {"tag": {"name": INTERNAL_TAG}})["id"]
+        store.set("internal_tag_id", tag)
+    return tag
+
+
+def tag_internal(mapping):
+    """Tag each side of a payment between two of the owner's mapped Monzo accounts
+    (personal <-> joint). Each side comes from its own account's feed, so nothing ties
+    them together in Sure; the sure-transfers job pairs the tagged legs as a transfer."""
+    own = {a["id"] for a in store.get("accounts", [])}
+    tagged = set(store.get("internal_tagged", []))
+    done = 0
+    for account in store.get("accounts", []):
+        target = mapping.get(account["id"])
+        if not target:
+            continue
+        for tx in store.transactions(account["id"]):
+            other = (tx.get("counterparty") or {}).get("account_id")
+            if other not in own or other == account["id"] or not mapping.get(other):
+                continue
+            key = f"{target}:{tx['id']}"
+            row = store.pushed(key)
+            if key in tagged or not row or not row["sure_id"]:
+                continue
+            path = f"/api/v1/transactions/{row['sure_id']}"
+            try:
+                tags = [t["id"] for t in sure("GET", path).get("tags") or []]
+                tag = internal_tag_id()
+                if tag not in tags:
+                    sure("PATCH", path, {"transaction": {"tag_ids": tags + [tag]}})
+            except ApiError as e:
+                if e.status == 422:
+                    store.delete("internal_tag_id")  # the tag was deleted in Sure
+                if e.status != 404:
+                    raise
+            tagged.add(key)
+            done += 1
+    if done:
+        store.set("internal_tagged", sorted(tagged))
+        log(f"tagged {done} Monzo-to-Monzo transfer leg(s)")
 
 
 def t212_movements():
@@ -474,7 +524,7 @@ def is_trading212(tx):
     counterparty = (tx.get("counterparty") or {}).get("name") or ""
     merchant = tx.get("merchant") if isinstance(tx.get("merchant"), dict) else {}
     name = f"{counterparty} {(merchant or {}).get('name') or ''}".lower()
-    return "trading 212" in name or "trading212" in name
+    return "trading 212" in name or "trading212" in name or "twoonetwo" in name
 
 
 def split_trading212(txs, moves):

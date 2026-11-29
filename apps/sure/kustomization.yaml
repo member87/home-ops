@@ -14,9 +14,14 @@ resources:
   - monzo-sealedsecret.yaml
   - monzo.yaml
   - monzo-ingressroute.yaml
+  - transfers.yaml
 # Generated so a monzo-bridge.py change gets a new name and rolls the Deployment.
 configMapGenerator:
   - name: sure-monzo-bridge
     namespace: sure
     files:
       - monzo-bridge.py
+  - name: sure-transfers
+    namespace: sure
+    files:
+      - transfers.rb

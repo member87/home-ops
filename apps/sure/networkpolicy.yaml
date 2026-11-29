@@ -1,6 +1,6 @@
 ---
-# Redis has no password: only the Sure pod may reach it. Enforced by
-# infrastructure/kube-network-policies.
+# Redis has no password: only the Sure pod and the sure-transfers job (transfers.yaml) may
+# reach it. Enforced by infrastructure/kube-network-policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -17,6 +17,9 @@ spec:
         - podSelector:
             matchLabels:
               app: sure
+        - podSelector:
+            matchLabels:
+              app: sure-transfers
       ports:
         - protocol: TCP
           port: 6379
@@ -37,6 +40,9 @@ spec:
         - podSelector:
             matchLabels:
               app: sure
+        - podSelector:
+            matchLabels:
+              app: sure-transfers
       ports:
         - protocol: TCP
           port: 5432

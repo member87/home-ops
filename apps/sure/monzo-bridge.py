@@ -24,6 +24,7 @@ SQLite on the pod's volume. UI on :8080 (behind Tiny Auth), metrics on :9102.
 
 import base64
 import datetime as dt
+import hashlib
 import html
 import json
 import os
@@ -55,6 +56,11 @@ METRICS_PORT = int(os.environ.get("METRICS_PORT", "9102"))
 T212_API_KEY = os.environ.get("T212_API_KEY", "")
 T212_API_SECRET = os.environ.get("T212_API_SECRET", "")
 T212_API = os.environ.get("T212_API_URL", "https://live.trading212.com/api/v0")
+# Optional Amex feed: GetBankFeed's Google Sheet (id below), read with a Google service
+# account (JSON key) the sheet is shared with as a viewer. Without both, it is off.
+AMEX_SHEET_ID = os.environ.get("AMEX_SHEET_ID", "")
+GOOGLE_SERVICE_ACCOUNT = os.environ.get("GOOGLE_SERVICE_ACCOUNT", "")
+SHEETS_API = os.environ.get("SHEETS_API_URL", "https://sheets.googleapis.com/v4/spreadsheets")
 
 PAGE = 100
 # Pending card payments settle, and can change amount, within days; re-read this far back
@@ -76,6 +82,7 @@ T212_REFRESH_SECONDS = 3600
 T212_MATCH_DAYS = 4
 T212_HOLD_SECONDS = 2 * 3600
 CASH_ISA = "t212_cash_isa"
+AMEX = "amex_getbankfeed"
 # Sure tag on both sides of a payment between two of the owner's Monzo accounts.
 INTERNAL_TAG = "Monzo transfer"
 
@@ -180,6 +187,13 @@ class Store:
     def drop_pushed(self, key):
         with self.lock:
             self.db.execute("DELETE FROM pushed WHERE key = ?", (key,))
+
+    def pushed_keys(self, prefix):
+        """(key, date) of everything written under a key prefix."""
+        with self.lock:
+            return self.db.execute(
+                "SELECT key, date FROM pushed WHERE key >= ? AND key < ?", (prefix, prefix + "\uffff")
+            ).fetchall()
 
 
 store = None
@@ -347,7 +361,7 @@ class Writer:
     def __init__(self):
         self.writes = 0
 
-    def push(self, key, sure_account, external_id, entry):
+    def push(self, key, sure_account, external_id, entry, source="monzo"):
         row = store.pushed(key)
         if entry is None:
             if row and row["sure_id"]:
@@ -368,7 +382,7 @@ class Writer:
                     "amount": entry["amount"],
                     "name": entry["name"],
                     "currency": entry["currency"],
-                    "source": "monzo",
+                    "source": source,
                     "external_id": external_id,
                 }
             }
@@ -586,6 +600,184 @@ def push_cash_isa(writer, mapping, pots):
         writer.push(f"{target}:{tx['id']}:t212", target, f"{tx['id']}:t212", entry)
 
 
+# --- Amex through GetBankFeed --------------------------------------------------------
+
+
+def _der(buf, i):
+    """One DER element at buf[i]: (tag, value, index after it)."""
+    tag, length = buf[i], buf[i + 1]
+    i += 2
+    if length & 0x80:
+        size = length & 0x7F
+        length = int.from_bytes(buf[i : i + size], "big")
+        i += size
+    return tag, buf[i : i + length], i + length
+
+
+def rsa_private_key(pem):
+    """(n, d) of a PKCS#8 RSA key: the stdlib has no RSA, and a JWT needs only these."""
+    body = "".join(line for line in pem.strip().splitlines() if "-----" not in line)
+    _, info, _ = _der(base64.b64decode(body), 0)
+    _, _, i = _der(info, 0)  # version
+    _, _, i = _der(info, i)  # algorithm
+    _, octets, _ = _der(info, i)
+    _, rsa, _ = _der(octets, 0)
+    ints, i = [], 0
+    while len(ints) < 4:
+        _, value, i = _der(rsa, i)
+        ints.append(int.from_bytes(value, "big"))
+    return ints[1], ints[3]  # version, n, e, d
+
+
+def rs256(message, n, d):
+    digest = hashlib.sha256(message).digest()
+    prefix = bytes.fromhex("3031300d060960864801650304020105000420")  # DigestInfo, SHA-256
+    size = (n.bit_length() + 7) // 8
+    encoded = b"\x00\x01" + b"\xff" * (size - len(prefix) - len(digest) - 3) + b"\x00" + prefix + digest
+    return pow(int.from_bytes(encoded, "big"), d, n).to_bytes(size, "big")
+
+
+google_token = {"value": None, "expires_at": 0}
+
+
+def google_access_token():
+    if google_token["value"] and google_token["expires_at"] - 120 > time.time():
+        return google_token["value"]
+    account = json.loads(GOOGLE_SERVICE_ACCOUNT)
+    b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=")  # noqa: E731
+    now = int(time.time())
+    claims = {
+        "iss": account["client_email"],
+        "scope": "https://www.googleapis.com/auth/spreadsheets.readonly",
+        "aud": account["token_uri"],
+        "iat": now,
+        "exp": now + 3600,
+    }
+    unsigned = b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()) + b"." + b64(json.dumps(claims).encode())
+    jwt = unsigned + b"." + b64(rs256(unsigned, *rsa_private_key(account["private_key"])))
+    resp = request(
+        "POST",
+        account["token_uri"],
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        data=urllib.parse.urlencode(
+            {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt.decode()}
+        ).encode(),
+    )
+    google_token.update(value=resp["access_token"], expires_at=now + int(resp.get("expires_in", 3600)))
+    return google_token["value"]
+
+
+def sheet_values(title):
+    query = urllib.parse.urlencode(
+        {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"}
+    )
+    url = f"{SHEETS_API}/{AMEX_SHEET_ID}/values/{urllib.parse.quote(title)}?{query}"
+    return request("GET", url, headers={"Authorization": f"Bearer {google_access_token()}"}).get("values") or []
+
+
+def london_epoch(text):
+    """Epoch of a GetBankFeed "dd/mm/yyyy HH:MM" timestamp, which is London time."""
+    local = dt.datetime.strptime(text, "%d/%m/%Y %H:%M").replace(tzinfo=dt.timezone.utc)
+    as_bst = local - dt.timedelta(hours=1)
+    bst_start = dt.datetime.combine(_last_sunday(local.year, 3), dt.time(1), dt.timezone.utc)
+    bst_end = dt.datetime.combine(_last_sunday(local.year, 10), dt.time(1), dt.timezone.utc)
+    return (as_bst if bst_start <= as_bst < bst_end else local).timestamp()
+
+
+def amount_of(value):
+    return Decimal(str(value)).quantize(Decimal("0.01")) if value not in ("", None) else None
+
+
+def read_amex():
+    """The Amex tab's rows and its Summary line. GetBankFeed names the tab after the card;
+    the first tab starting "Amex" is the card."""
+    meta = request(
+        "GET",
+        f"{SHEETS_API}/{AMEX_SHEET_ID}?fields=sheets.properties.title",
+        headers={"Authorization": f"Bearer {google_access_token()}"},
+    )
+    titles = [s["properties"]["title"] for s in meta.get("sheets", [])]
+    tab = next((t for t in titles if t.lower().startswith("amex")), None)
+    if not tab:
+        raise ApiError(404, "no_amex_tab", f"no Amex tab in {titles}")
+    rows = []
+    seen = {}
+    for row in sheet_values(tab)[1:]:
+        row = list(row) + [""] * (6 - len(row))
+        date, description, _, money_out, money_in = row[:5]
+        out, into = amount_of(money_out), amount_of(money_in)
+        if not date or (out is None and into is None):
+            continue
+        # No row id in the sheet: identical rows (two equal charges on one day) are told
+        # apart by how many of them came before.
+        base = hashlib.sha1(f"{date}|{description}|{out}|{into}".encode()).hexdigest()[:16]
+        seen[base] = seen.get(base, 0) + 1
+        day = dt.datetime.strptime(str(date), "%d/%m/%Y").date().isoformat()
+        rows.append(
+            {
+                "key": f"amex:{base}:{seen[base]}",
+                "entry": {
+                    # Sure: spending positive, money in (payments, refunds) negative.
+                    "amount": str(out if out is not None else -into),
+                    "date": day,
+                    "name": str(description).strip() or "Amex transaction",
+                    "currency": "GBP",
+                    "notes": None,
+                },
+            }
+        )
+    summary = next((r for r in sheet_values("Summary") if r and r[0] == tab), None)
+    return rows, summary
+
+
+def amex_cycle():
+    """Write the Amex tab into the Sure account mapped to it, drop rows GetBankFeed
+    removed, and keep Sure's balance at the sheet's."""
+    if not (AMEX_SHEET_ID and GOOGLE_SERVICE_ACCOUNT):
+        return
+    rows, summary = read_amex()
+    store.set("amex_read_at", time.time())
+    store.set("amex_rows", len(rows))
+    if summary and len(summary) >= 6:
+        store.set("amex_summary", {"balance": summary[2], "synced": summary[3], "expires": summary[4], "status": summary[5]})
+        try:
+            store.set("amex_synced_at", london_epoch(str(summary[3])))
+        except ValueError:
+            pass
+    target = store.mapping().get(AMEX)
+    if not target:
+        return
+    writer = Writer()
+    keys = set()
+    for row in rows:
+        key = f"{target}:{row['key']}"
+        keys.add(key)
+        writer.push(key, target, row["key"], row["entry"], source="getbankfeed")
+    if rows:
+        first = min(r["entry"]["date"] for r in rows)
+        for key, day in store.pushed_keys(f"{target}:amex:"):
+            if key not in keys and day >= first:
+                writer.push(key, target, None, None)
+    if writer.writes:
+        store.set("last_write_at", time.time())
+        log(f"Amex: wrote {writer.writes} change(s) to Sure")
+    elif summary and time.time() - store.get("last_write_at", 0) >= SETTLE_SECONDS:
+        # Sure keeps a card's balance as the amount owed; the sheet shows it negative.
+        owed = int((-Decimal(str(summary[2])) * 100).quantize(Decimal("1")))
+        current = sure("GET", f"/api/v1/accounts/{target}")["balance_cents"]
+        if current != owed:
+            sure(
+                "POST",
+                "/api/v1/valuations",
+                {
+                    "valuation": {"account_id": target, "amount": pounds(owed), "date": today(), "notes": "Balance from GetBankFeed"},
+                    "upsert": True,
+                },
+            )
+            store.set("last_write_at", time.time())
+            log(f"Amex balance: Sure {pounds(current)}, GetBankFeed {pounds(owed)}; updated")
+
+
 def reconcile():
     """Record Monzo's balance in Sure where Sure's own figure differs."""
     if time.time() - store.get("last_write_at", 0) < SETTLE_SECONDS:
@@ -602,7 +794,7 @@ def reconcile():
         elif monzo_id.startswith("acc_"):
             balance = monzo("/balance", {"account_id": monzo_id})["balance"]
         else:
-            # The Cash ISA: Monzo does not know its balance (interest is a Sure balance update).
+            # The Cash ISA and Amex: not Monzo's to know (amex_cycle keeps Amex's).
             continue
         current = sure("GET", f"/api/v1/accounts/{sure_account}")["balance_cents"]
         if current == balance:
@@ -728,6 +920,12 @@ def worker():
         except Exception as e:  # keep the loop alive; the UI and logs show the error
             log(f"sync failed: {e}")
             store.set("last_error", str(e)[:300])
+        try:
+            amex_cycle()
+            store.set("amex_error", "")
+        except Exception as e:  # Monzo keeps syncing when the sheet cannot be read
+            log(f"Amex sync failed: {e}")
+            store.set("amex_error", str(e)[:300])
         status = store.get("auth_status", "disconnected")
         recent_auth = time.time() - store.get("auth_started_at", 0) < APPROVAL_POLL_WINDOW
         timeout = APPROVAL_POLL_SECONDS if status == "awaiting_approval" and recent_auth else SYNC_SECONDS
@@ -832,6 +1030,16 @@ def render_page(message=""):
             )
             if store.get("t212_error"):
                 parts.append(f"<p class=err>Trading 212: {e(store.get('t212_error'))}</p>")
+        if AMEX_SHEET_ID and GOOGLE_SERVICE_ACCOUNT:
+            summary = store.get("amex_summary") or {}
+            rows.append(
+                "<tr><td>American Express (GetBankFeed sheet)<br><span class=muted>"
+                f"{store.get('amex_rows', 0)} rows, sheet synced {e(str(summary.get('synced', '?')))}, "
+                f"consent {e(str(summary.get('status', '?')))} until {e(str(summary.get('expires', '?')))}"
+                f", read {ago(store.get('amex_read_at'))}</span></td><td>{select(AMEX)}</td></tr>"
+            )
+            if store.get("amex_error"):
+                parts.append(f"<p class=err>Amex: {e(store.get('amex_error'))}</p>")
         parts.append(
             "<h2>Accounts</h2><p class=muted>Choose the Sure account each Monzo account or pot "
             "writes to. Create them in Sure first (Accounts → New → Enter account balance).</p>"
@@ -948,7 +1156,21 @@ class Metrics(BaseHTTPRequestHandler):
                 "# HELP sure_monzo_last_success_timestamp_seconds End of the last complete sync.\n"
                 "# TYPE sure_monzo_last_success_timestamp_seconds gauge\n"
                 f"sure_monzo_last_success_timestamp_seconds {store.get('last_success', 0)}\n"
-            ).encode()
+            )
+            if AMEX_SHEET_ID and GOOGLE_SERVICE_ACCOUNT:
+                active = 1 if (store.get("amex_summary") or {}).get("status") == "Active" else 0
+                body += (
+                    "# HELP sure_amex_read_timestamp_seconds Last time the bridge read the GetBankFeed sheet.\n"
+                    "# TYPE sure_amex_read_timestamp_seconds gauge\n"
+                    f"sure_amex_read_timestamp_seconds {store.get('amex_read_at', 0)}\n"
+                    "# HELP sure_amex_feed_synced_timestamp_seconds GetBankFeed's last sync of the Amex tab.\n"
+                    "# TYPE sure_amex_feed_synced_timestamp_seconds gauge\n"
+                    f"sure_amex_feed_synced_timestamp_seconds {store.get('amex_synced_at', 0)}\n"
+                    "# HELP sure_amex_feed_active 1 while GetBankFeed reports the Amex consent Active.\n"
+                    "# TYPE sure_amex_feed_active gauge\n"
+                    f"sure_amex_feed_active {active}\n"
+                )
+            body = body.encode()
             self.send_response(200)
         else:
             body = b"not found\n"

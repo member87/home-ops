@@ -367,6 +367,9 @@ data:
               sealed_secrets_controller_http_requests_total|\
               sealed_secrets_controller_unseal_errors_total|\
               sealed_secrets_controller_unseal_requests_total|\
+              sure_amex_feed_active|\
+              sure_amex_feed_synced_timestamp_seconds|\
+              sure_amex_read_timestamp_seconds|\
               sure_monzo_authorized|\
               sure_monzo_last_success_timestamp_seconds|\
               tailscale_peer_active|\

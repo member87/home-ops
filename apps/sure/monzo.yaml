@@ -1,6 +1,7 @@
 ---
 # Monzo -> Sure bridge (monzo-bridge.py): reads the owner's Monzo accounts through the
-# Monzo Developer API and writes transactions and balances into Sure through its API.
+# Monzo Developer API, and the Amex card from GetBankFeed's Google Sheet, and writes
+# transactions and balances into Sure through its API.
 # UI at https://sure-monzo.lab.jackhumes.com (Tiny Auth) to connect Monzo and map accounts.
 apiVersion: apps/v1
 kind: Deployment
@@ -90,6 +91,18 @@ spec:
                 secretKeyRef:
                   name: sure-monzo-secret
                   key: T212_API_SECRET
+            # GetBankFeed's Google Sheet of the Amex card, read with a Google service
+            # account key (JSON) that has Viewer on that sheet only.
+            - name: AMEX_SHEET_ID
+              valueFrom:
+                secretKeyRef:
+                  name: sure-monzo-secret
+                  key: AMEX_SHEET_ID
+            - name: GOOGLE_SERVICE_ACCOUNT
+              valueFrom:
+                secretKeyRef:
+                  name: sure-monzo-secret
+                  key: GOOGLE_SERVICE_ACCOUNT
           livenessProbe:
             httpGet:
               path: /healthz

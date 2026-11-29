@@ -92,3 +92,52 @@ rules:
       description: The last complete Monzo sync was {{ humanizeDuration $values.B.Value }} ago. The bridge UI (https://sure-monzo.lab.jackhumes.com) and `kubectl -n sure logs deploy/sure-monzo` show the error.
     labels:
       severity: warning
+  # GetBankFeed stops updating the sheet when the Amex consent (90 days) lapses or a sync
+  # fails; the bridge stops reading it when the service account loses access.
+  - uid: sure-amex-feed-stale
+    title: Sure Amex Feed Stale
+    condition: C
+    data:
+      - refId: A
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: prometheus
+        # Hours since the older of GetBankFeed's last sync and the bridge's last read (the
+        # `>` keeps the feed's age when it is the larger); an inactive consent counts as
+        # never synced.
+        model:
+          expr: ((time() - sure_amex_feed_synced_timestamp_seconds * sure_amex_feed_active) > (time() - sure_amex_read_timestamp_seconds) or (time() - sure_amex_read_timestamp_seconds)) / 3600
+          refId: A
+      - refId: B
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: __expr__
+        model:
+          expression: A
+          refId: B
+          type: reduce
+          reducer: last
+      - refId: C
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: __expr__
+        model:
+          expression: B
+          refId: C
+          type: threshold
+          conditions:
+            - evaluator:
+                params:
+                  - 36
+                type: gt
+    noDataState: OK
+    execErrState: OK
+    for: 10m
+    annotations:
+      summary: Amex has not synced into Sure for {{ humanize $values.B.Value }} hours
+      description: GetBankFeed's sheet or the bridge's read of it is stale. If GetBankFeed's consent expired, renew it from their email or dashboard (getbankfeed.com); otherwise https://sure-monzo.lab.jackhumes.com and `kubectl -n sure logs deploy/sure-monzo` show the error.
+    labels:
+      severity: warning

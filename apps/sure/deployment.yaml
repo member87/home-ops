@@ -18,6 +18,10 @@ spec:
     metadata:
       labels:
         app: sure
+      annotations:
+        # envFrom does not restart the pod when sure-config or sure-secrets change:
+        # bump this with any change to either.
+        sure.lab.jackhumes.com/config-revision: "2"
     spec:
       enableServiceLinks: false
       securityContext:

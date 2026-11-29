@@ -8,9 +8,10 @@
 #   Cash ISA account (external ids tx_X and tx_X:pot / tx_X:t212);
 # - two legs the bridge tagged "Monzo transfer": one payment between two of the owner's
 #   Monzo accounts, each side read from its own account's feed;
-# - Sure's suggestion pairing a Monzo payment to Trading 212 with a deposit or withdrawal
-#   Sure's Trading 212 connector imported for the Stocks ISA, unless the bridge filed that
-#   payment under the Cash ISA.
+# - a Monzo payment to or from Trading 212 and the Stocks ISA deposit or withdrawal Sure's
+#   Trading 212 connector imported with the opposite amount within 4 days (the closest),
+#   unless the bridge filed that payment under the Cash ISA. Found here rather than taken
+#   from Sure's suggestions, which can hand the deposit to an unrelated payment.
 # Everything else stays a suggestion, a confirmed transfer is never touched, and a pair
 # the owner rejected is never linked.
 
@@ -63,14 +64,18 @@ Family.find_each do |family|
     end
   end
 
-  Transfer.pending.includes(inflow_transaction: :entry, outflow_transaction: :entry).find_each do |transfer|
-    legs = [transfer.inflow_transaction.entry, transfer.outflow_transaction.entry]
-    monzo = legs.find { |e| e.source == "monzo" && e.name.to_s.match?(TRADING212) }
-    stocks = legs.find { |e| e.external_id.to_s.start_with?("trading212_transaction_") }
-    next unless monzo && stocks && monzo.account.family_id == family.id
+  linked = Transfer.confirmed.pluck(:inflow_transaction_id, :outflow_transaction_id).flatten.to_set
+  deposits = entries.where("entries.external_id LIKE 'trading212_transaction_%'").reject { |e| linked.include?(e.entryable_id) }
+  entries.where(source: "monzo").where("entries.external_id NOT LIKE '%:%'").order(:date).each do |monzo|
+    next unless monzo.name.to_s.match?(TRADING212) && !linked.include?(monzo.entryable_id)
     next if entries.exists?(source: "monzo", external_id: "#{monzo.external_id}:t212")
 
-    counts[:stocks_isa] += 1 if link!(monzo, stocks)
+    stocks = deposits.select { |e| e.amount == -monzo.amount && (e.date - monzo.date).abs <= 4 }
+                     .min_by { |e| (e.date - monzo.date).abs }
+    next unless stocks && link!(monzo, stocks)
+
+    deposits.delete(stocks)
+    counts[:stocks_isa] += 1
   end
 
   puts "#{family.id}: confirmed #{counts.to_h}"

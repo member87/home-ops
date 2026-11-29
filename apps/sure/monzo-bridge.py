@@ -9,7 +9,10 @@ client created at developers.monzo.com) and writes them into Sure through its AP
 - pot transfers, mirrored into the Sure account mapped to the pot, so Sure pairs the two
   legs as a transfer;
 - a balance update (Sure valuation) when Sure's balance drifts from Monzo's, which covers
-  pot interest and any history older than Monzo's 90-day API window.
+  pot interest and any history older than Monzo's 90-day API window;
+- optionally, Monzo payments to and from Trading 212 that are not Stocks ISA deposits or
+  withdrawals (read with a Stocks ISA API key), mirrored into the Sure account of the
+  Cash ISA, which has no API of its own.
 
 Monzo hands out full history only during the 5 minutes after the owner approves access in
 the Monzo app, then the last 90 days. Approval must be repeated every 90 days; the bridge
@@ -19,6 +22,7 @@ State (tokens, the fetched Monzo transactions and what was written to Sure) live
 SQLite on the pod's volume. UI on :8080 (behind Tiny Auth), metrics on :9102.
 """
 
+import base64
 import datetime as dt
 import html
 import json
@@ -46,6 +50,11 @@ DB_PATH = os.environ.get("DB_PATH", "/data/bridge.db")
 SYNC_SECONDS = int(os.environ.get("SYNC_SECONDS", "900"))
 UI_PORT = int(os.environ.get("UI_PORT", "8080"))
 METRICS_PORT = int(os.environ.get("METRICS_PORT", "9102"))
+# Optional, read-only Trading 212 API key of the Stocks ISA (the API covers only Invest and
+# Stocks ISA accounts). Without it the Cash ISA split is off.
+T212_API_KEY = os.environ.get("T212_API_KEY", "")
+T212_API_SECRET = os.environ.get("T212_API_SECRET", "")
+T212_API = os.environ.get("T212_API_URL", "https://live.trading212.com/api/v0")
 
 PAGE = 100
 # Pending card payments settle, and can change amount, within days; re-read this far back
@@ -59,6 +68,14 @@ APPROVAL_POLL_SECONDS = 5
 APPROVAL_POLL_WINDOW = 15 * 60
 # Sure recomputes balances asynchronously; compare them only this long after a write.
 SETTLE_SECONDS = 600
+# Trading 212: re-read the Stocks ISA cash history at most this often (its history
+# endpoints allow 6 requests a minute); a Monzo payment matches a Stocks ISA movement of
+# the same amount within this many days; a payment younger than the hold is not classified
+# yet, because Trading 212 can list a deposit a while after Monzo sends it.
+T212_REFRESH_SECONDS = 3600
+T212_MATCH_DAYS = 4
+T212_HOLD_SECONDS = 2 * 3600
+CASH_ISA = "t212_cash_isa"
 
 wake = threading.Event()
 heartbeat = {"at": time.time()}
@@ -410,10 +427,113 @@ def push_all():
             if pot_target:
                 mirror = dict(entry, amount=pounds(-Decimal(entry["amount"]) * 100))
                 writer.push(f"{pot_target}:{tx['id']}:pot", pot_target, f"{tx['id']}:pot", mirror)
+    push_cash_isa(writer, mapping, pots)
     if writer.writes:
         store.set("last_write_at", time.time())
         log(f"wrote {writer.writes} change(s) to Sure")
     return writer.writes
+
+
+def t212_movements():
+    """Stocks ISA deposits and withdrawals, or None when unknown (no key, or the API
+    failed with nothing cached): without them no payment may be reclassified."""
+    if not T212_API_KEY:
+        return None
+    cached = store.get("t212_movements")
+    if cached is not None and time.time() - store.get("t212_fetched_at", 0) < T212_REFRESH_SECONDS:
+        return cached
+    auth = "Basic " + base64.b64encode(f"{T212_API_KEY}:{T212_API_SECRET}".encode()).decode()
+    items, path = [], "/equity/history/transactions?limit=50"
+    try:
+        while path:
+            data = request("GET", T212_API + path.removeprefix("/api/v0"), headers={"Authorization": auth})
+            items += data.get("items") or []
+            path = data.get("nextPagePath")
+            if path:
+                time.sleep(11)
+    except ApiError as e:
+        log(f"Trading 212 history failed: {e}")
+        store.set("t212_error", str(e)[:200])
+        return cached
+    moves = [
+        {
+            "type": item["type"],
+            "pennies": round(abs(float(item["amount"])) * 100),
+            "date": london_date(item["dateTime"]),
+        }
+        for item in items
+        if item.get("type") in ("DEPOSIT", "WITHDRAW")
+    ]
+    store.set("t212_movements", moves)
+    store.set("t212_fetched_at", time.time())
+    store.set("t212_error", "")
+    return moves
+
+
+def is_trading212(tx):
+    counterparty = (tx.get("counterparty") or {}).get("name") or ""
+    merchant = tx.get("merchant") if isinstance(tx.get("merchant"), dict) else {}
+    name = f"{counterparty} {(merchant or {}).get('name') or ''}".lower()
+    return "trading 212" in name or "trading212" in name
+
+
+def split_trading212(txs, moves):
+    """Monzo Trading 212 payments -> "stocks" (matches a Stocks ISA movement), "cash"
+    (matches none, so the Cash ISA) or "pending" (too recent to tell). Oldest first, each
+    Stocks ISA movement used once, the closest date winning."""
+    pool = list(moves)
+    result = {}
+    for tx in sorted(txs, key=lambda t: t["created"]):
+        kind = "DEPOSIT" if tx["amount"] < 0 else "WITHDRAW"
+        day = dt.date.fromisoformat(london_date(tx["created"]))
+        candidates = [
+            m
+            for m in pool
+            if m["type"] == kind
+            and m["pennies"] == abs(tx["amount"])
+            and abs((dt.date.fromisoformat(m["date"]) - day).days) <= T212_MATCH_DAYS
+        ]
+        if candidates:
+            best = min(candidates, key=lambda m: abs((dt.date.fromisoformat(m["date"]) - day).days))
+            pool.remove(best)
+            result[tx["id"]] = "stocks"
+        else:
+            created = dt.datetime.fromisoformat(tx["created"].replace("Z", "+00:00")).timestamp()
+            result[tx["id"]] = "pending" if time.time() - created < T212_HOLD_SECONDS else "cash"
+    return result
+
+
+def push_cash_isa(writer, mapping, pots):
+    """Mirror Cash ISA payments into its Sure account, so Sure pairs them as transfers."""
+    target = mapping.get(CASH_ISA)
+    if not target:
+        return
+    moves = t212_movements()
+    if moves is None:
+        return
+    txs = []
+    for account in store.get("accounts", []):
+        if mapping.get(account["id"]):
+            txs += [
+                t
+                for t in store.transactions(account["id"])
+                if is_trading212(t) and entry_for(t, pots)
+            ]
+    split = split_trading212(txs, moves)
+    store.set("t212_split", {k: sum(1 for v in split.values() if v == k) for k in ("cash", "stocks", "pending")})
+    for tx in txs:
+        verdict = split[tx["id"]]
+        if verdict == "pending":
+            continue
+        entry = None
+        if verdict == "cash":
+            entry = dict(
+                entry_for(tx, pots),
+                amount=pounds(tx["amount"]),
+                name="Deposit from Monzo" if tx["amount"] < 0 else "Withdrawal to Monzo",
+                notes=None,
+            )
+        writer.push(f"{target}:{tx['id']}:t212", target, f"{tx['id']}:t212", entry)
 
 
 def reconcile():
@@ -429,8 +549,11 @@ def reconcile():
             if not pot or pot.get("deleted"):
                 continue
             balance = pot["balance"]
-        else:
+        elif monzo_id.startswith("acc_"):
             balance = monzo("/balance", {"account_id": monzo_id})["balance"]
+        else:
+            # The Cash ISA: Monzo does not know its balance (interest is a Sure balance update).
+            continue
         current = sure("GET", f"/api/v1/accounts/{sure_account}")["balance_cents"]
         if current == balance:
             continue
@@ -648,6 +771,17 @@ def render_page(message=""):
                     f"<tr><td>&nbsp;&nbsp;Pot: {e(pot['name'])}<br><span class=muted>"
                     f"£{e(pounds(pot['balance']))}</span></td><td>{select(pot['id'])}</td></tr>"
                 )
+        if T212_API_KEY:
+            stats = store.get("t212_split") or {}
+            rows.append(
+                "<tr><td>Trading 212 Cash ISA<br><span class=muted>Monzo payments to and from "
+                "Trading 212 that are not Stocks ISA deposits or withdrawals: "
+                f"{stats.get('cash', 0)} Cash ISA, {stats.get('stocks', 0)} Stocks ISA, "
+                f"{stats.get('pending', 0)} too recent to tell</span></td>"
+                f"<td>{select(CASH_ISA)}</td></tr>"
+            )
+            if store.get("t212_error"):
+                parts.append(f"<p class=err>Trading 212: {e(store.get('t212_error'))}</p>")
         parts.append(
             "<h2>Accounts</h2><p class=muted>Choose the Sure account each Monzo account or pot "
             "writes to. Create them in Sure first (Accounts → New → Enter account balance).</p>"

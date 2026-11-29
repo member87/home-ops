@@ -78,6 +78,18 @@ spec:
                 secretKeyRef:
                   name: sure-monzo-secret
                   key: SURE_API_KEY
+            # Read-only Trading 212 API key of the Stocks ISA, to tell Cash ISA payments
+            # on Monzo from Stocks ISA ones.
+            - name: T212_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sure-monzo-secret
+                  key: T212_API_KEY
+            - name: T212_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sure-monzo-secret
+                  key: T212_API_SECRET
           livenessProbe:
             httpGet:
               path: /healthz

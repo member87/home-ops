@@ -29,6 +29,8 @@ spec:
             runAsNonRoot: true
             runAsUser: 1000
             runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: transfers
               # Same image as deployment.yaml: the script uses Sure's models.

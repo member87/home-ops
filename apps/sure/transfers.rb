@@ -11,13 +11,19 @@
 # - a Monzo payment to or from Trading 212 and the Stocks ISA deposit or withdrawal Sure's
 #   Trading 212 connector imported with the opposite amount within 4 days (the closest),
 #   unless the bridge filed that payment under the Cash ISA. Found here rather than taken
-#   from Sure's suggestions, which can hand the deposit to an unrelated payment.
+#   from Sure's suggestions, which can hand the deposit to an unrelated payment;
+# - a Monzo payment to American Express and the "PAYMENT RECEIVED" on a credit card account
+#   (the bridge's GetBankFeed rows, or an imported Amex statement) with the opposite amount
+#   within 4 days (the closest). Sure files the pair as a credit card payment, so it is no
+#   longer spending.
 # Everything else stays a suggestion, a confirmed transfer is never touched, and a pair
 # the owner rejected is never linked.
 
 TAG = "Monzo transfer"
 MIRROR = /:(pot|t212)\z/
 TRADING212 = /trading ?(212|twoonetwo)/i
+AMEX_PAYMENT = /american exp/i
+AMEX_RECEIVED = /payment received/i
 
 # Confirmed transfer between two entries of opposite amounts; Sure's other guesses that
 # involve either leg are dropped. Returns true when it linked them.
@@ -76,6 +82,20 @@ Family.find_each do |family|
 
     deposits.delete(stocks)
     counts[:stocks_isa] += 1
+  end
+
+  linked = Transfer.confirmed.pluck(:inflow_transaction_id, :outflow_transaction_id).flatten.to_set
+  received = entries.where(accounts: { accountable_type: "CreditCard" }).where("entries.amount < 0")
+                    .select { |e| e.name.to_s.match?(AMEX_RECEIVED) && !linked.include?(e.entryable_id) }
+  entries.where(source: "monzo").where("entries.amount > 0").where("entries.external_id NOT LIKE '%:%'").order(:date).each do |monzo|
+    next unless monzo.name.to_s.match?(AMEX_PAYMENT) && !linked.include?(monzo.entryable_id)
+
+    card = received.select { |e| e.amount == -monzo.amount && (e.date - monzo.date).abs <= 4 }
+                   .min_by { |e| (e.date - monzo.date).abs }
+    next unless card && link!(monzo, card)
+
+    received.delete(card)
+    counts[:amex] += 1
   end
 
   puts "#{family.id}: confirmed #{counts.to_h}"

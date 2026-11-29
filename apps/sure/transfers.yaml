@@ -1,0 +1,64 @@
+---
+# Confirms the transfers whose legs are certain (transfers.rb): Monzo <-> pots, Cash ISA,
+# Stocks ISA and the other Monzo account. Sure's API cannot confirm a transfer, so this
+# runs the script inside the Sure image with `bin/rails runner`.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sure-transfers
+  namespace: sure
+spec:
+  schedule: "7,37 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: sure-transfers
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+          containers:
+            - name: transfers
+              # Same image as deployment.yaml: the script uses Sure's models.
+              image: ghcr.io/we-promise/sure:0.7.7-alpha.10
+              args:
+                - ./bin/rails
+                - runner
+                - /scripts/transfers.rb
+              envFrom:
+                - configMapRef:
+                    name: sure-config
+                - secretRef:
+                    name: sure-secrets
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  memory: "384Mi"
+                  cpu: "100m"
+                limits:
+                  memory: "1Gi"
+                  cpu: "1000m"
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: scripts
+              configMap:
+                name: sure-transfers

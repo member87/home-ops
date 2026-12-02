@@ -3,12 +3,30 @@ server:
   # glance.lab) would only offer edits that cannot persist.
   allow-editing: false
 
+document:
+  # Healthy monitor rows show only icon and name; a failing row keeps its red status line
+  # ("ERROR • 3000ms"), so the one broken app stands out from the rest.
+  head: |
+    <style>
+      .widget-type-monitor .monitor-site .grow > div.text-truncate:not(.color-negative) { display: none; }
+    </style>
+
 pages:
   - name: Home
+
+    head-widgets:
+      - type: search
+        include-monitor: true
+        autofocus: true
+        placeholder: Open an app or search the web
+        hide-header: true
 
     columns:
       - size: small
         widgets:
+          - type: clock
+            hour-format: 24h
+
           - type: calendar
 
           - type: weather
@@ -106,62 +124,6 @@ pages:
                 url: https://sabnzbd.lab.jackhumes.com
                 icon: sh:sabnzbd
 
-          - type: hacker-news
-            limit: 15
-            collapse-after: 5
-
-      - size: small
-        widgets:
-          - type: clock
-            hour-format: 24h
-
-          - type: custom-api
-            title: London Transport Status
-            cache: 15m
-            template: |
-              <div class="flex flex-column gap-5">
-                {{ with .Options.lines }}
-                  {{ range . }}
-                    {{ with newRequest (printf "https://api.tfl.gov.uk/line/%s/status" .) | withHeader "User-Agent" "Glance-Dashboard/1.0" | getResponse }}
-                      {{ if eq .Response.StatusCode 200 }}
-                        {{ range .JSON.Array "" }}{{ template "line" . }}{{ end }}
-                      {{ end }}
-                    {{ end }}
-                  {{ end }}
-                {{ else }}
-                  {{ with newRequest "https://api.tfl.gov.uk/line/mode/dlr/status" | withHeader "User-Agent" "Glance-Dashboard/1.0" | getResponse }}
-                    {{ if eq .Response.StatusCode 200 }}{{ range .JSON.Array "" }}{{ template "line" . }}{{ end }}{{ end }}
-                  {{ end }}
-                  {{ with newRequest "https://api.tfl.gov.uk/line/mode/tube/status" | withHeader "User-Agent" "Glance-Dashboard/1.0" | getResponse }}
-                    {{ if eq .Response.StatusCode 200 }}{{ range .JSON.Array "" }}{{ template "line" . }}{{ end }}{{ end }}
-                  {{ end }}
-                  {{ with newRequest "https://api.tfl.gov.uk/line/mode/elizabeth-line/status" | withHeader "User-Agent" "Glance-Dashboard/1.0" | getResponse }}
-                    {{ if eq .Response.StatusCode 200 }}{{ range .JSON.Array "" }}{{ template "line" . }}{{ end }}{{ end }}
-                  {{ end }}
-                  {{ with newRequest "https://api.tfl.gov.uk/line/mode/overground/status" | withHeader "User-Agent" "Glance-Dashboard/1.0" | getResponse }}
-                    {{ if eq .Response.StatusCode 200 }}{{ range .JSON.Array "" }}{{ template "line" . }}{{ end }}{{ end }}
-                  {{ end }}
-                {{ end }}
-              </div>
-
-                {{ define "line" }}
-                {{ $id := .String "id" }}{{ $status := (index (.Array "lineStatuses") 0).String "statusSeverityDescription" }}
-                <div class="flex justify-between items-center" style="padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.1);">
-                  <div class="flex items-center gap-10">
-                    <div style="width: 20px; height: 4px; border-radius: 2px; background-color: {{ if eq $id "bakerloo" }}#B36305{{ else if eq $id "dlr" }}#01a7a2{{ else if eq $id "central" }}#E32017{{ else if eq $id "circle" }}#FFD300{{ else if eq $id "district" }}#00782A{{ else if eq $id "hammersmith-city" }}#F3A9BB{{ else if eq $id "jubilee" }}#A0A5A9{{ else if eq $id "metropolitan" }}#9B0056{{ else if eq $id "northern" }}#000000{{ else if eq $id "piccadilly" }}#003688{{ else if eq $id "victoria" }}#0098D4{{ else if eq $id "waterloo-city" }}#95CDBA{{ else if eq $id "elizabeth" }}#7156A5{{ else if eq $id "lioness" }}#E9B908{{ else if eq $id "mildmay" }}#0019A8{{ else if eq $id "windrush" }}#D05F0E{{ else if eq $id "weaver" }}#8F9499{{ else if eq $id "suffragette" }}#64A334{{ else if eq $id "liberty" }}#B05F8C{{ else }}#666{{ end }};"></div>
-                    <span class="size-h4">{{ .String "name" }}</span>
-                  </div>
-                  <div class="text-right">
-                    <span class="size-h5 {{ if eq $status "Good Service" }}color-positive{{ else if eq $status "Minor Delays" }}color-primary{{ else }}color-negative{{ end }}">{{ $status }}</span>
-                  </div>
-                </div>
-                {{ end }}
-
-  - name: Lab
-
-    columns:
-      - size: full
-        widgets:
           - type: monitor
             cache: 1m
             title: Network & Access
@@ -248,13 +210,72 @@ pages:
                 alt-status-codes:
                   - 401
 
+          - type: hacker-news
+            limit: 15
+            collapse-after: 5
+
       - size: small
         widgets:
-          - type: repository
-            repository: member87/home-ops
-            pull-requests-limit: 5
-            issues-limit: 3
-            commits-limit: 3
+          # Lists only the lines without Good Service; Service Closed (night) is not a disruption.
+          - type: custom-api
+            title: London Transport
+            cache: 15m
+            url: https://api.tfl.gov.uk/line/mode/tube,dlr,elizabeth-line,overground/status
+            headers:
+              User-Agent: Glance-Dashboard/1.0
+            template: |
+              {{ $disrupted := false }}
+              <div class="flex flex-column">
+                {{ range .JSON.Array "" }}
+                  {{ $status := (index (.Array "lineStatuses") 0).String "statusSeverityDescription" }}
+                  {{ if and (ne $status "Good Service") (ne $status "Service Closed") }}
+                    {{ $disrupted = true }}
+                    {{ template "line" . }}
+                  {{ end }}
+                {{ end }}
+              </div>
+              <p class="color-positive{{ if $disrupted }} margin-top-10{{ end }}">{{ if $disrupted }}No other disruptions{{ else }}No disruptions{{ end }}</p>
+
+              {{ define "line" }}
+              {{ $id := .String "id" }}{{ $status := (index (.Array "lineStatuses") 0).String "statusSeverityDescription" }}
+              <div class="flex justify-between items-center" style="padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.1);">
+                <div class="flex items-center gap-10">
+                  <div style="width: 20px; height: 4px; border-radius: 2px; background-color: {{ if eq $id "bakerloo" }}#B36305{{ else if eq $id "dlr" }}#01a7a2{{ else if eq $id "central" }}#E32017{{ else if eq $id "circle" }}#FFD300{{ else if eq $id "district" }}#00782A{{ else if eq $id "hammersmith-city" }}#F3A9BB{{ else if eq $id "jubilee" }}#A0A5A9{{ else if eq $id "metropolitan" }}#9B0056{{ else if eq $id "northern" }}#000000{{ else if eq $id "piccadilly" }}#003688{{ else if eq $id "victoria" }}#0098D4{{ else if eq $id "waterloo-city" }}#95CDBA{{ else if eq $id "elizabeth" }}#7156A5{{ else if eq $id "lioness" }}#E9B908{{ else if eq $id "mildmay" }}#0019A8{{ else if eq $id "windrush" }}#D05F0E{{ else if eq $id "weaver" }}#8F9499{{ else if eq $id "suffragette" }}#64A334{{ else if eq $id "liberty" }}#B05F8C{{ else }}#666{{ end }};"></div>
+                  <span class="size-h4">{{ .String "name" }}</span>
+                </div>
+                <div class="text-right">
+                  <span class="size-h5 {{ if eq $status "Minor Delays" }}color-primary{{ else }}color-negative{{ end }}">{{ $status }}</span>
+                </div>
+              </div>
+              {{ end }}
+
+          # node_exporter runs with hostNetwork on every node, so each node IP serves :9100.
+          - type: server-stats
+            title: Nodes
+            servers:
+              - type: node-exporter
+                name: lox
+                url: http://10.0.0.21:9100
+                compact: true
+              - type: node-exporter
+                name: tug
+                url: http://10.0.0.20:9100
+                compact: true
+              - type: node-exporter
+                name: t8o
+                url: http://10.0.0.10:9100
+                compact: true
+
+          # qBittorrent bypasses auth for every subnet (apps/qbittorrent), so these credentials are
+          # never checked; the widget refuses to start without them.
+          - type: torrenting
+            title: Downloading
+            hide-completed: true
+            collapse-after: 5
+            hosts:
+              - url: http://qbittorrent.qbittorrent.svc.cluster.local:8080
+                username: glance
+                password: unused # jevil:allow
 
           - type: custom-api
             title: Exit Nodes
@@ -282,7 +303,15 @@ pages:
                 {{ end }}
               </div>
 
+          - type: repository
+            repository: member87/home-ops
+            pull-requests-limit: 5
+            issues-limit: 3
+            commits-limit: 3
+
 theme:
-  background-color: 240 15 10
-  primary-color: 220 15 85
-  contrast-multiplier: 1.2
+  background-color: 228 18 10
+  primary-color: 215 30 84
+  positive-color: 150 35 60
+  negative-color: 2 70 66
+  contrast-multiplier: 1.25

@@ -34,7 +34,7 @@ spec:
           containers:
             - name: transfers
               # Same image as deployment.yaml: the script uses Sure's models.
-              image: ghcr.io/we-promise/sure:0.7.7-alpha.10
+              image: ghcr.io/we-promise/sure:0.7.7
               args:
                 - ./bin/rails
                 - runner

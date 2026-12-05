@@ -137,10 +137,12 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       containers:
-        # Major 17 to match the pg_dump in the Sure image (bin/sure-backup); a newer server
-        # would make its dumps fail. A major upgrade needs a dump and restore.
+        # pgautoupgrade runs pg_upgrade --link on start when the data directory is an older
+        # major, so a major bump is only a tag change. It stays on major 17 to match the
+        # pg_dump in the Sure image (bin/sure-backup, Debian postgresql-client 17); a newer
+        # server makes its dumps fail. renovate.json holds it there until Sure's client moves.
         - name: postgres
-          image: postgres:17.12-alpine
+          image: pgautoupgrade/pgautoupgrade:17.12-alpine
           ports:
             - containerPort: 5432
               name: postgres
@@ -160,15 +162,20 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+          # A major upgrade runs before the server listens; the startup probe gives it 10m
+          # so liveness cannot kill pg_upgrade halfway (an interrupted upgrade needs manual cleanup).
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-U", "sure", "-d", "sure_production"]
+            periodSeconds: 10
+            failureThreshold: 60
           livenessProbe:
             exec:
               command: ["pg_isready", "-U", "sure", "-d", "sure_production"]
-            initialDelaySeconds: 30
             periodSeconds: 10
           readinessProbe:
             exec:
               command: ["pg_isready", "-U", "sure", "-d", "sure_production"]
-            initialDelaySeconds: 5
             periodSeconds: 5
           resources:
             requests:

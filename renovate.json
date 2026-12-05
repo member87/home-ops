@@ -204,6 +204,13 @@
       "ignoreUnstable": false
     },
     {
+      "description": "Sure's Postgres stays on the major of the pg_dump in the Sure image (Debian postgresql-client, 17 on trixie): bin/sure-backup refuses to dump a newer server. pgautoupgrade upgrades the data directory itself, so raise this cap once the Sure image ships a newer client.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["pgautoupgrade/pgautoupgrade"],
+      "matchFileNames": ["apps/sure/**"],
+      "allowedVersions": "<18"
+    },
+    {
       "description": "Talos and Kubernetes move in one PR: the tuppr TalosUpgrade/KubernetesUpgrade versions (merging is what upgrades the cluster), the installer image and the control-plane/kubelet images in talos/*.yaml (used for new installs) all change together. The Kubernetes images are found twice (docker datasource by the kubernetes manager, github-releases by the Talos custom managers), so both names are listed to keep them in this group. group.branchTopic is fixed because separateMultipleMinor (below) would otherwise put every minor stream on its own branch (minor-1.14-..., minor-1.37-...) and split Talos and Kubernetes into separate PRs; on one branch Renovate keeps the lowest step per dependency when several minors are pending (latest patch of the current minor, then the next minor), never a skip. A plain branchTopic or groupSlug still gets the per-minor prefix.",
       "matchPackageNames": [
         "siderolabs/talos",

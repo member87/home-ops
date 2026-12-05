@@ -27,7 +27,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: intel-gpu-plugin
-          image: intel/intel-gpu-plugin:0.37.1
+          image: intel/intel-gpu-plugin:0.37.3
           imagePullPolicy: IfNotPresent
           args:
             # Number of pods that may share one GPU (each requests gpu.intel.com/i915: 1).

@@ -19,7 +19,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixos-anywhere = {
-      url = "github:nix-community/nixos-anywhere/1.13.0";
+      url = "github:nix-community/nixos-anywhere/1.14.0";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.disko.follows = "disko";
     };

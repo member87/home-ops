@@ -202,7 +202,7 @@ spec:
             periodSeconds: 10
           resources:
             requests:
-              memory: "512Mi"
+              memory: "640Mi"
               cpu: "320m"
             limits:
               memory: "4Gi"

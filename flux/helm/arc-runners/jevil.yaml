@@ -92,6 +92,12 @@ spec:
               - dockerd
               - --host=unix:///var/run/docker.sock
               - --group=$(DOCKER_GROUP_GID)
+              # The pod's eth0 is flannel's 1450; dockerd's bridges default to 1500, and
+              # full-size packets from a container (buildx's buildkit included) are lost, so
+              # TLS to ghcr.io times out on every push. Covers the default bridge and the
+              # networks buildx creates.
+              - --mtu=1450
+              - --default-network-opt=bridge=com.docker.network.driver.mtu=1450
             env:
               - name: DOCKER_GROUP_GID
                 value: "123"

@@ -533,7 +533,13 @@ and Terraform-only merges are not watched; edge deploys are.
 
 The edge (any merge touching `flake.nix`, `flake.lock` or `nixos/**`, shown as `NixOS host edge
 (comin)`) is checked once comin reports `comin_deployment_info{status="done"}` with the merge
-commit, and on every poll of the watch, and is unhealthy on any of:
+commit (or a later one containing it), and on every poll of the watch, and is unhealthy on any of
+the conditions below. A merge that does not change the edge's system (a flake input it does not
+use, such as `nixos-anywhere`) builds to the system already running, and comin skips the switch,
+so `comin_deployment_info` stays on the older commit. For those Jevil reads `comin_built_info`
+(`deployed="true"`), which `comin-built-info.timer` on the edge writes from `comin status` every
+30 seconds for node-exporter (`nixos/edge/monitoring.nix`), and checks the edge as above.
+Without it such a merge times out unhealthy after 30 minutes and halts merging. The checks:
 
 - An `up` series the edge's Prometheus agent remote-writes (`instance="aws-edge"`, jobs
   `aws-edge-node` and `aws-edge-prometheus-agent`) is missing, 0, older than 2 minutes (the agent,

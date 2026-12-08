@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
       - name: lldap
-        image: lldap/lldap:v0.6.3
+        image: lldap/lldap:v0.6.4
         ports:
         - containerPort: 3890
           name: ldap

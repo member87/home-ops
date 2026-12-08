@@ -36,6 +36,9 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "3100"
+        # Loki reads loki.yaml only at start: bump with every configmap.yaml change
+        # (sha256sum apps/loki/configmap.yaml | cut -c1-16).
+        checksum/config: 5cada3ac2e38f577
     spec:
       # talos-t8o-8d5 has 8GB RAM and runs overcommitted; under its memory/IO pressure
       # Loki stalls for tens of seconds, /ready times out and the liveness probe kills it.

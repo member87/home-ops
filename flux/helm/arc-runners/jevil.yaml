@@ -144,8 +144,13 @@ spec:
           - name: work
             emptyDir:
               sizeLimit: 10Gi
+          # A unix socket in a virtiofs emptyDir cannot be connected to from another
+          # container (the runner gets "Cannot connect to the Docker daemon"), so /var/run,
+          # where dockerd also keeps containerd's runtime state, is a guest tmpfs too.
           - name: dind-sock
-            emptyDir: {}
+            emptyDir:
+              medium: Memory
+              sizeLimit: 64Mi
           - name: dind-externals
             emptyDir: {}
           # Kata shares disk-backed emptyDirs into the VM over virtiofs, which overlayfs

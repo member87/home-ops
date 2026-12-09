@@ -4,7 +4,7 @@ terraform {
   required_providers {
     grafana = {
       source  = "grafana/grafana"
-      version = "~> 4.9"
+      version = "~> 5.0"
     }
   }
   # State lives in the Terrakube workspace "grafana" (organization homeops);

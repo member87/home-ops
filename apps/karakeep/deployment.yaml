@@ -207,7 +207,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: meilisearch
-          image: getmeili/meilisearch:v1.59.0
+          image: getmeili/meilisearch:v1.60.0
           ports:
             - containerPort: 7700
               name: http

@@ -102,7 +102,7 @@ spec:
                 # The request makes the scheduler count it, which it did not before.
                 resources:
                   requests:
-                    cpu: 750m
+                    cpu: 70m
                     memory: 2Gi
                   limits:
                     memory: 5Gi
@@ -150,7 +150,7 @@ spec:
                 resources:
                   requests:
                     cpu: 600m
-                    memory: 1Gi
+                    memory: 272Mi
                   limits:
                     cpu: 600m
                     memory: 2Gi

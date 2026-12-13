@@ -3,7 +3,7 @@
 Jevil, `apps/jevil`, is the only thing that merges to `main`, for every pull request: a ruleset
 blocks the GitHub merge button and `gh pr merge`, and you comment `/jevil merge` instead. It also
 rules on every Chore Bore (Renovate) pull request, labels it, and on its own merges the ones its
-policy passes, in groups whose deploys it checks together before the next. It acts on GitHub as
+policy passes, each deploying where nothing else in flight does. It acts on GitHub as
 `jevil-bot[bot]`. Source: `github.com/member87/jevil` (private), image `ghcr.io/member87/jevil:<sha>`.
 
 ## What a pull request changes
@@ -157,50 +157,51 @@ queued pull requests and passing Renovate updates whose new image fixes CVEs (se
 [CVE scans](#cve-scans-and-support-ends)), then the other queued pull requests (by when
 `/jevil merge` was asked) and passing Renovate updates (by when they were opened, and only inside
 the merge window), each tier oldest first. A fix still waits out the 72h release age like any
-update. Every pull request that clears its checks joins this poll's
-merge group unless it deploys to a namespace, Kustomization, HelmRelease or Terrakube workspace
-already in the group; then it waits for the next group and keeps its place. A group holds up to 5
-pull requests. They merge back to back, their deploys are checked together, and nothing else
-merges until all of them are live. A revert stays with the pull request whose deploy failed.
-Reverts, Talos/Kubernetes upgrades, anything that deploys `infrastructure/` (a Kustomization or
-chart there, such as Longhorn) and pull requests queued with `--alone` or `--now` always merge by
-themselves.
+update.
 
-Once a merge is live, its watch (see [After a merge](#after-a-merge)) no longer holds the whole
-line: a later poll merges the next group, and only a pull request that deploys to one of the
-watched merge's namespaces, Kustomizations, HelmReleases or Terrakube workspaces waits for that
-watch to end, keeping its place. A restart or regression the watch finds therefore still belongs
-to the pull request that caused it, as within a group. Two exceptions hold everything: a watched
-merge that merged by itself (above) holds every merge until its watch ends, and a pull request
-that must merge by itself waits for every watch to end and holds the line behind it meanwhile, so
-a steady stream of small merges cannot starve it. The merge comment records `alone=1` for the
-first; merges made before that marker count as alone only when they are a revert or deploy
-`infrastructure/`.
+A queued pull request (`/jevil merge`) merges as soon as its own `at`/`after` and its readiness
+checks allow. Nothing else holds it: not another merge's deploy check or watch, not an overlap
+with something merging or in flight, no group size and no `merged-unhealthy` halt. Any number of
+commanded merges deploy and are watched at the same time, each with its own deploy check and
+watch; two in the same namespace both see a restart there, and both turn `merged-unhealthy`.
 
-Each queued pull request's comment carries a `⏳ Waiting…` line naming what holds it,
-for example `merging is halted: #612 is merged-unhealthy`, `#613's deploy is being checked`,
-`waits for the next group: overlaps #608 (namespace radarr)` or
-`waits for the watch of #610: it deploys to namespace radarr too`; `/jevil status` reads it back.
-Commanded merges ignore the 08:00-22:00 window and Jevil's own `review` ruling (the command is the
-human decision that ruling asks for). `/jevil cancel` takes a pull request out of the queue.
+The rest holds only the Renovate updates Jevil merges on its own. An update joins this poll's
+merges (up to 5) unless it deploys to a namespace, Kustomization, HelmRelease or Terrakube
+workspace that something merged this poll does, or that a merge still deploying or watched (see
+[After a merge](#after-a-merge)) does; then it waits and keeps its place, so a restart or
+regression the watch finds still belongs to the pull request that caused it. Reverts,
+Talos/Kubernetes upgrades, anything that deploys `infrastructure/` (a Kustomization or chart
+there, such as Longhorn) and pull requests queued with `--alone` or `--now` merge alone: no
+update merges in the same poll, and every update waits until their deploy check and watch end.
+An update that must merge alone waits for every deploy in flight and holds the updates behind it
+meanwhile, so a steady stream of small merges cannot starve it. The merge comment records
+`alone=1`; merges made before that marker count as alone only when they are a revert or deploy
+`infrastructure/`. A `merged-unhealthy` halt holds every update.
 
-Scheduling and grouping, on the same command (they combine, in any order after `merge`):
+Each queued pull request's comment carries a `⏳ Waiting…` line naming what holds it, for example
+`scheduled for Mon 03:00 GMT` or `#570 has not merged yet`; a Renovate update's card says
+`merging is halted: #612 is merged-unhealthy`, `#613 merged alone and its deploy is being checked or watched`
+or `waits for the deploy check and watch of #610: it deploys to namespace radarr too`;
+`/jevil status` reads it back. Commanded merges ignore the 08:00-22:00 window and Jevil's own
+`review` ruling (the command is the human decision that ruling asks for). `/jevil cancel` takes a
+pull request out of the queue.
+
+Scheduling, on the same command (they combine, in any order after `merge`):
 
 - `at 03:00`: wait until the next 03:00 in the merge window's time zone (Europe/London), then
-  merge if every check above passes. Entries due at the same time go out as one group.
+  merge if every check above passes.
 - `after #570`: wait until #570 is merged and its deploy is live. If #570 is closed unmerged,
   turns `merged-unhealthy`, or waits for this pull request in turn, this one leaves the
   queue with a comment saying why.
-- `--alone`: merge by itself, never in a group. (`--batch` is gone: grouping is automatic.)
+- `--alone`: merge alone: Jevil merges none of its own updates in the same poll or until its
+  deploy check and watch end. Other `/jevil merge` entries still go. (`--batch` is gone.)
 - `--first`: go ahead of every entry queued without `--first` (several go oldest first). It still
-  waits for the deploy being checked, its own `at`/`after` and the readiness checks. On a pull
-  request already queued, `/jevil cancel` and queue it again with `--first`.
-- `--now`: emergency merge. Goes ahead of everything, `--first` included, merges in a group of its
-  own, and does not wait for a deploy being checked (merges already ignore the merge window). It
+  waits for its own `at`/`after` and the readiness checks. On a pull request already queued,
+  `/jevil cancel` and queue it again with `--first`.
+- `--now`: emergency merge. Goes ahead of everything, `--first` included, and merges alone. It
   still needs every readiness check (same head, no conflict, no failing status, blocking findings,
-  cluster health unless `--allow health`) and a `merged-unhealthy` halt still stops it (only
-  reverts pass a halt). It cannot combine with `at`/`after`. The queue comment and the merge comment
-  say it was an emergency merge (🚨).
+  cluster health unless `--allow health`). It cannot combine with `at`/`after`. The queue comment
+  and the merge comment say it was an emergency merge (🚨).
 
 The schedule is stored in the queue comment, so it survives restarts; `/jevil status` and the
 dashboard's merge queue show it.
@@ -276,11 +277,11 @@ flowchart LR
   D -->|ok| J[Jev on release notes]
   J -->|flagged| R
   J -->|clean| S[pass]
-  S -->|scope in merge mode,<br/>08:00-22:00 London| M[merge, in groups]
+  S -->|scope in merge mode,<br/>08:00-22:00 London,<br/>nothing in flight overlaps| M[merge]
   M --> V[deploy check]
-  V -->|ok| SK[soaking<br/>15m watch: restarts,<br/>5xx, latency, error logs;<br/>merges deploying elsewhere go]
+  V -->|ok| SK[soaking<br/>15m watch: restarts,<br/>5xx, latency, error logs;<br/>other merges go]
   SK -->|no restart,<br/>no regression| OK[merged-ok]
-  V -->|unhealthy or 30m timeout| H[merged-unhealthy<br/>revert PR, queue halted]
+  V -->|unhealthy or 30m timeout| H[merged-unhealthy<br/>revert PR, Jevil's own merges halted]
   SK -->|container restarted<br/>or regression| H
 ```
 
@@ -398,7 +399,7 @@ same table the parser uses; an unknown `/jevil <word>` gets a reply pointing to 
 |---|---|
 | `/jevil merge` | Queue it for merge at its current head |
 | `/jevil merge --allow destructive,image` | Same, accepting the blocking findings of those checks (`secret`, `validate`, `lint`, `destructive`, `image`, `health`) |
-| `/jevil merge at 03:00` · `after #570` · `--alone` · `--first` · `--now` | Same, scheduled, kept out of a group, put ahead of the queue, or merged as an emergency (see [Merging a pull request](#merging-a-pull-request-jevil-merge)) |
+| `/jevil merge at 03:00` · `after #570` · `--alone` · `--first` · `--now` | Same, scheduled, merged alone (Jevil's own updates wait for it), put ahead of the queue, or merged as an emergency (see [Merging a pull request](#merging-a-pull-request-jevil-merge)) |
 | `/jevil cancel` | Take it out of the queue |
 | `/jevil revert` | On a merged pull request: open a revert pull request and queue it |
 | `/jevil reclassify` | Ask Jev again and rerun the checks even though nothing changed |
@@ -456,7 +457,7 @@ from the policy to turn the feature off.
 `modes` in `apps/jevil/policy.json` is `shadow` or `merge` per scope (`app`, `terraform`, `helm`,
 `infrastructure`). In `merge`, a Chore Bore pull request Jevil rules `pass` (every check in
 [What passes](#what-passes), the pre-merge checks and the health gate) merges on its own, between
-08:00 and 22:00 London, in groups (see [Merging a pull request](#merging-a-pull-request-jevil-merge)), after any `/jevil merge` requests. Anything else still waits
+08:00 and 22:00 London, where nothing in flight overlaps it (see [Merging a pull request](#merging-a-pull-request-jevil-merge)). Anything else still waits
 for `/jevil merge`; a major update always goes to review. In `shadow` Jevil labels and comments
 only. `app`, `terraform` and `helm` are in `merge`; `infrastructure` starts in `shadow`.
 
@@ -517,8 +518,9 @@ deploy is live:
 Ready is not the end: a readiness probe passing says nothing about the first real requests. Once
 the deploy is Ready, Jevil posts the live comment, swaps `verifying` for `soaking`
 (merged and live, still watched) and watches it for `verify.soakMinutes` (15), or
-`infrastructure.soakMinutes` (60) when the merge deploys `infrastructure/`. Meanwhile only merges
-that deploy to the same namespaces or targets wait, unless it merged by itself (see
+`infrastructure.soakMinutes` (60) when the merge deploys `infrastructure/`. Meanwhile only the
+updates Jevil merges on its own that deploy to the same namespaces or targets wait (every one, if
+it merged alone); `/jevil merge` never waits (see
 [Merging a pull request](#merging-a-pull-request-jevil-merge)); the live comment says which. Each
 poll it reads `kube_pod_container_status_restarts_total` from Prometheus for the pods of what the
 merge deployed: the Deployments, StatefulSets, DaemonSets, Jobs and CronJobs in each
@@ -601,7 +603,8 @@ was one Jevil made by itself (a Renovate update it ruled `pass`), it queues the 
 `--first` and merges it, alone, as soon as its checks pass; the revert pull request and the
 unhealthy comment say so, and `/jevil cancel` on the revert stops it. A revert of a merge you asked
 for with `/jevil merge`, or of a merge from before merge comments were marked, waits for you:
-review it and comment `/jevil merge`. While merging is halted only reverts can merge. Jevil skips
+review it and comment `/jevil merge`. While merging is halted Jevil merges none of its own
+updates; reverts and `/jevil merge` still go. Jevil skips
 the revert when `main` has changed the same files since, or the merge commit has more than one
 parent; revert by hand then.
 

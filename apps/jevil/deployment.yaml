@@ -39,7 +39,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: jevil
-          image: ghcr.io/member87/jevil:108af6b35069af5b87099fd3d2a0572a256ff4ed
+          image: ghcr.io/member87/jevil:292881c159bbf0be7425fb2db9713730c3c87c2b
           imagePullPolicy: IfNotPresent
           args:
             - -policy=/etc/jevil/config/policy.json

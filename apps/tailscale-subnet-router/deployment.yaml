@@ -112,7 +112,7 @@ spec:
         # Exports tailscale_peer_active{path=direct|derp|peer_relay} for the relayed-peer
         # alert in alerts/rules.yaml. hostNetwork: 9186 is bound on the node.
         - name: peer-exporter
-          image: python:3.15.2-alpine3.24
+          image: python:3.15.3-alpine3.24
           imagePullPolicy: IfNotPresent
           command:
             - python

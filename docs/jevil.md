@@ -156,7 +156,7 @@ Each poll Jevil walks one merge line: `/jevil merge --now` entries, then `--firs
 queued pull requests and passing Renovate updates whose new image fixes CVEs (see
 [CVE scans](#cve-scans-and-support-ends)), then the other queued pull requests (by when
 `/jevil merge` was asked) and passing Renovate updates (by when they were opened, and only inside
-the merge window), each tier oldest first. A fix still waits out the 72h release age like any
+the merge window), each tier oldest first. A fix still waits out the 12h release age like any
 update.
 
 A queued pull request (`/jevil merge`) merges as soon as its own `at`/`after` and its readiness
@@ -221,7 +221,7 @@ A major (any update type the policy does not let merge on its own) is always rul
 but Jev still reads its release notes, Renovate's and the upstream project's, and answers the
 same questions. The comment presents the answers as advice for your `/jevil merge` decision and
 the reason labels (`breaking`, `migration`, ...) still apply. Release age does not
-hold advice back, and notes over `notes.maxBytes` are cut rather than refused.
+hold advice back.
 
 Before Jev reads the notes, paragraphs that also appear verbatim in the release the deployment
 runs now are left out: projects repeat boilerplate in every release (Radarr's "If you are using
@@ -298,7 +298,7 @@ All of these, checked in code:
   may change only the tag in one `url = "github:…"` line and that input's lock entry; lock file
   maintenance may change only `locked.rev`/`narHash`/`lastModified` (and nodes added or removed
   under a moved input), each moved input read like a digest update. nixpkgs on a `nixos-*` branch
-  skips the 72-hour age: the channel only advances after Hydra's tests.
+  skips the 12-hour age: the channel only advances after Hydra's tests.
 - Every changed line is the same line with one version token swapped: a tag, a tag and its
   digest, or a digest alone (`ghcr.io/iptv-org/epg:master@sha256:…`). Lockfile hash lines may
   come and go. Anything else (a new env var, an image repository change, a digest moving to
@@ -328,13 +328,15 @@ All of these, checked in code:
   GitHub releases at all, the notes are the commits between the two version tags (`vX.Y.Z` or
   `X.Y.Z`). An image with no source anywhere else is matched to the GitHub repository of the same
   `owner/name` when that repository has the target tag. Without any of these there are no notes,
-  and the update gets `notes-missing`; types listed in `notes.allowMissing` (`patch`, `digest`)
-  still pass, Jev unasked, with every other gate and the post-merge health check. A new revision
+  and the update gets `notes-missing`; types listed in `notes.allowMissing` (`minor`, `patch`,
+  `digest`: every type that may merge on its own) still pass, Jev unasked, with every other gate
+  and the post-merge health check. Notes over `notes.maxBytes` (20000) are cut to it, never sent
+  to review: Jev reads the start, and the card says they were cut. A new revision
   that is behind or diverged from the deployed
   one, a source repository that changed between the images, or more commits than GitHub lists
   (250) goes to review. An image rebuilt from the same commit is read as a rebuild, like a
   LinuxServer one.
-- Every eligible update is at least 72 hours old, wherever its notes come from. The age is taken
+- Every eligible update is at least 12 hours old (`minimumReleaseAgeHours`), wherever its notes come from. The age is taken
   from the upstream release of the target version, or, when there is none (LinuxServer rebuilds,
   digest updates), from the image's build time in its registry: the later of the config's
   `created` time and its `org.opencontainers.image.created` label (a cached final build stage
@@ -851,7 +853,7 @@ old and new version, registry prefix and digest included, or in Helm values a ch
 hunk that shows the package's `repository:`. Only the policy's `severities` count
 (HIGH and CRITICAL). A CVE the old image has and the new one has in no package is **fixed**: the
 pull request gets `security` and goes ahead of the updates without fixes in the merge line. It
-still waits the 72h release age and every other gate. A CVE only the new image has is listed as a
+still waits the 12h release age and every other gate. A CVE only the new image has is listed as a
 ⚠️ warning on the pull request's dashboard page and changes nothing else. Neither changes the ruling.
 
 The client reads the image's layers from the registry itself (private `ghcr.io/member87` images

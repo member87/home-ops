@@ -271,10 +271,10 @@
       "enabled": false
     },
     {
-      "description": "Renovate never merges: Jevil (apps/jevil) rules on these and merges what its policy passes. Wait 3 days after a release, so a broken or pulled release is caught upstream first; Jevil requires the renovate/stability-days status this sets. Registries that publish no release timestamps (ghcr.io among them) would otherwise never pass the wait, so those pass it, and Jevil applies the same age to the GitHub releases it reads (for a digest, to the new image's build time). Rebase whenever main moves, because with automerge off Renovate would otherwise only rebase on conflicts and Jevil's checks would go stale.",
+      "description": "Renovate never merges: Jevil (apps/jevil) rules on these and merges what its policy passes. Wait 12 hours after a release, so a broken or pulled release is caught upstream first; Jevil requires the renovate/stability-days status this sets. Registries that publish no release timestamps (ghcr.io among them) would otherwise never pass the wait, so those pass it, and Jevil applies the same age to the GitHub releases it reads (for a digest, to the new image's build time). Rebase whenever main moves, because with automerge off Renovate would otherwise only rebase on conflicts and Jevil's checks would go stale.",
       "matchFileNames": ["apps/**", "terraform/**", "flux/helm/**", "charts/**", "infrastructure/**"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "minimumReleaseAge": "3 days",
+      "minimumReleaseAge": "12 hours",
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "rebaseWhen": "behind-base-branch"
     },

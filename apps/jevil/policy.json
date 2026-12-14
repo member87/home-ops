@@ -17,7 +17,7 @@
   "eligibleUpdateTypes": ["minor", "patch", "digest"],
   "requiredContexts": ["Terrakube - homeops - grafana"],
   "stabilityContext": "renovate/stability-days",
-  "minimumReleaseAgeHours": 72,
+  "minimumReleaseAgeHours": 12,
   "terraform": {
     "workspaces": ["b2-backup", "grafana"],
     "contextPrefix": "Terrakube - homeops - ",
@@ -130,7 +130,7 @@
     {"name": "home-operations", "match": "^ghcr\\.io/home-operations/[a-z0-9-]+$", "app": "bazarr", "soakMinutes": 60, "withinHours": 24}
   ],
   "grafana": { "url": "http://grafana.grafana.svc.cluster.local:3000" },
-  "notes": { "minBytes": 40, "maxBytes": 20000, "allowMissing": ["patch", "digest"] },
+  "notes": { "minBytes": 40, "maxBytes": 20000, "allowMissing": ["minor", "patch", "digest"] },
   "upstreams": {
     "longhorn": "longhorn/longhorn",
     "ekofr/pihole-exporter": "eko/pihole-exporter",

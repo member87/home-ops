@@ -78,7 +78,7 @@ spec:
               memory: 32Mi
             limits:
               cpu: 2000m
-              memory: 4032Mi
+              memory: 5056Mi
           volumeMounts:
             - name: tmp
               mountPath: /tmp

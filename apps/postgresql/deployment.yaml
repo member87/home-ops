@@ -20,7 +20,13 @@ spec:
     spec:
       containers:
         - name: postgresql
-          image: pgvector/pgvector:0.8.7-pg18
+          # -bookworm on purpose: from 1.0 the plain -pg18 tag is Debian Trixie, whose newer
+          # glibc changes en_US.utf8 collation under existing text indexes in every database
+          # here. Moving OS needs a REINDEX of all of them, not an image bump.
+          # After a pgvector bump, run `ALTER EXTENSION vector UPDATE` in the immich database as
+          # postgres: the extension is owned by postgres, so Immich cannot update it itself and
+          # refuses to start while the installed version lags the available one.
+          image: pgvector/pgvector:1.0.0-pg18-bookworm
           ports:
             - containerPort: 5432
               name: postgres
@@ -47,6 +53,12 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: init-scripts
               mountPath: /docker-entrypoint-initdb.d
+            # Parallel index builds and hash joins use dynamic shared memory in /dev/shm,
+            # which the container runtime caps at 64MB. Immich v4's HNSW rebuild failed with
+            # "could not resize shared memory segment ... No space left on device" there.
+            # Memory-backed, so it counts against the 1Gi limit.
+            - name: dshm
+              mountPath: /dev/shm
           livenessProbe:
             exec:
               command:
@@ -77,3 +89,7 @@ spec:
         - name: init-scripts
           configMap:
             name: postgresql-init
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi

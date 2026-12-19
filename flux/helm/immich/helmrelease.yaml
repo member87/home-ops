@@ -16,11 +16,17 @@ spec:
   timeout: 15m0s
   releaseName: immich
   targetNamespace: immich
+  # The immich chart's values.schema.json $refs bjw-s common's schema by URL, and
+  # helm-controller v1.7 refuses external $refs: every upgrade failed with "external schema
+  # $ref resolution is not supported" and the release stayed InProgress. Kubernetes still
+  # validates the rendered objects.
   install:
     createNamespace: true
+    disableSchemaValidation: true
     remediation:
       retries: 3
   upgrade:
+    disableSchemaValidation: true
     # No rollback: migrations are one-way, and rolling back after one has run starts the old
     # server against a newer schema. A failed upgrade stays failed and is fixed forward.
     remediation:

@@ -1,0 +1,36 @@
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: pancakeslicer
+  namespace: pancakeslicer
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`pancakeslicer.lab.jackhumes.com`)
+      kind: Rule
+      middlewares:
+        - name: tinyauth-forwardauth
+      services:
+        - name: pancakeslicer
+          port: 6868
+  tls:
+    secretName: pancakeslicer-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: pancakeslicer-http
+  namespace: pancakeslicer
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`pancakeslicer.lab.jackhumes.com`)
+      kind: Rule
+      middlewares:
+        - name: redirect-https
+      services:
+        - name: pancakeslicer
+          port: 6868

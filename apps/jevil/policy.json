@@ -19,7 +19,7 @@
   "stabilityContext": "renovate/stability-days",
   "minimumReleaseAgeHours": 12,
   "terraform": {
-    "workspaces": ["b2-backup", "grafana"],
+    "workspaces": ["b2-backup", "grafana", "pocket-id"],
     "contextPrefix": "Terrakube - homeops - ",
     "maxAdd": 0,
     "maxChange": 0,

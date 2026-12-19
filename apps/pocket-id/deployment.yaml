@@ -18,9 +18,25 @@ spec:
       labels:
         app: pocket-id
     spec:
+      # Pocket ID never talks to the Kubernetes API
+      automountServiceAccountToken: false
+      # v3 is distroless and runs as 65532; it only writes to /app/data, /app/cache and /tmp
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: pocket-id
-          image: ghcr.io/pocket-id/pocket-id:v2.19.3
+          image: ghcr.io/pocket-id/pocket-id:v3.2.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - containerPort: 1411
               name: http
@@ -52,26 +68,27 @@ spec:
                 secretKeyRef:
                   name: pocket-id-secrets
                   key: DB_CONNECTION_STRING
-            # Prometheus metrics
-            - name: METRICS_ENABLED
-              value: "true"
+            # Prometheus metrics (v3 dropped METRICS_ENABLED; the exporter alone turns them on)
             - name: OTEL_METRICS_EXPORTER
               value: "prometheus"
             - name: OTEL_EXPORTER_PROMETHEUS_HOST
               value: "0.0.0.0"
             - name: OTEL_EXPORTER_PROMETHEUS_PORT
               value: "9464"
+          # /livez answers as soon as the process runs, also during a database upgrade, when
+          # every other path returns 503. A probe on /health would restart the container in
+          # the middle of the one-way v2 -> v3 upgrade.
           livenessProbe:
             httpGet:
-              path: /health
-              port: 1411
-            initialDelaySeconds: 30
-            periodSeconds: 10
-          readinessProbe:
-            httpGet:
-              path: /health
+              path: /livez
               port: 1411
             initialDelaySeconds: 10
+            periodSeconds: 10
+          # /healthz answers once Pocket ID serves requests
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 1411
             periodSeconds: 5
           resources:
             requests:
@@ -80,3 +97,20 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "500m"
+          volumeMounts:
+            # FILE_BACKEND=database keeps uploads in Postgres, so data stays empty
+            - name: data
+              mountPath: /app/data
+            # GeoLite database and rendered profile pictures; downloaded again when lost
+            - name: cache
+              mountPath: /app/cache
+            # The v2 -> v3 upgrade tool is downloaded to and run from here
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

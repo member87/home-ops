@@ -15,6 +15,9 @@ spec:
       app: pocket-id
   template:
     metadata:
+      annotations:
+        # Env from pocket-id-secrets is read at start only: change this with any resealed value
+        checksum/secrets: "static-api-key-v2"
       labels:
         app: pocket-id
     spec:

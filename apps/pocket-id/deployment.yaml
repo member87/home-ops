@@ -68,6 +68,12 @@ spec:
                 secretKeyRef:
                   name: pocket-id-secrets
                   key: DB_CONNECTION_STRING
+            # Admin key for terraform/pocket-id (clients, groups, users as code)
+            - name: STATIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: pocket-id-secrets
+                  key: STATIC_API_KEY
             # Prometheus metrics (v3 dropped METRICS_ENABLED; the exporter alone turns them on)
             - name: OTEL_METRICS_EXPORTER
               value: "prometheus"

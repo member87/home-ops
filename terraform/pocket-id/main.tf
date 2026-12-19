@@ -192,6 +192,8 @@ resource "pocketid_user" "this" {
   lifecycle {
     # Deleting a user deletes their passkeys, which Terraform cannot create again.
     prevent_destroy = true
+    # Each person picks their language under My account; Terraform has no say in it.
+    ignore_changes = [locale]
   }
 }
 

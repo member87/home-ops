@@ -12,9 +12,8 @@ metadata:
     kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   interval: 10m0s
-  # Server start runs the database migrations; a large jump (v2 -> v3) outlasts the 5m default,
-  # and v3 -> v4 rebuilds both vector indexes as halfvec before the server listens.
-  timeout: 60m0s
+  # Server start runs the database migrations; a large jump (v2 -> v3) outlasts the 5m default.
+  timeout: 15m0s
   releaseName: immich
   targetNamespace: immich
   # The immich chart's values.schema.json $refs bjw-s common's schema by URL, and
@@ -52,7 +51,7 @@ spec:
               image:
                 # Shared by server and machine-learning, which must run the same version.
                 # renovate: datasource=docker depName=ghcr.io/immich-app/immich-server
-                tag: v4.0.0
+                tag: v3.4.3
               env:
                 DB_URL:
                   valueFrom:
@@ -96,15 +95,6 @@ spec:
                       app.kubernetes.io/name: server
             containers:
               main:
-                # The server only listens once migrations finish. v4 converts the CLIP and face
-                # embeddings to halfvec and rebuilds both HNSW indexes first: 3m23s against a
-                # copy of this database with Postgres pinned to one CPU on local NVMe, so longer
-                # on Longhorn. The chart's 5-minute startup window would kill it mid-rebuild and
-                # restart it from scratch in a loop; allow 60 minutes.
-                probes:
-                  startup:
-                    spec:
-                      failureThreshold: 360
                 env:
                   IMMICH_CONFIG_FILE: /immich-config/immich-config.yaml
                   # Prometheus metrics on :8081 (API) and :8082 (microservices), scraped
@@ -133,14 +123,6 @@ spec:
             globalMounts:
               - path: /immich-config
                 readOnly: true
-          # v4 asks every install to mount /cache now; it will hold data Immich can download
-          # again (reverse geocoding first). Ephemeral by design, so node-local and unbacked.
-          cache:
-            enabled: true
-            type: emptyDir
-            sizeLimit: 5Gi
-            globalMounts:
-              - path: /cache
 
       valkey:
         enabled: true

@@ -23,14 +23,6 @@ locals {
   # pkce_enabled and launch_url are spelled out for every client: the provider defaults PKCE
   # to on, which would break the apps that do not send a code challenge.
   clients = {
-    argocd = {
-      id            = "c758dec3-896b-4167-8192-f70f530c7801"
-      name          = "ArgoCD"
-      callback_urls = ["https://argocd.lab.jackhumes.com/auth/callback"]
-      launch_url    = "https://argocd.lab.jackhumes.com"
-      pkce_enabled  = false
-      groups        = ["admin"]
-    }
     audiobookshelf = {
       id   = "1447cfce-5e9e-4ade-8e91-796526ec6f58"
       name = "Audiobookshelf"
@@ -41,13 +33,6 @@ locals {
         "https://audiobookshelf.lab.jackhumes.com/audiobookshelf/auth/openid/mobile-redirect",
       ]
       pkce_enabled = false
-    }
-    checkmk = {
-      id            = "c9992305-eb26-47b8-b474-c79fe8b0e25f"
-      name          = "CheckMK"
-      callback_urls = []
-      launch_url    = "https://checkmk.lab.jackhumes.com/"
-      pkce_enabled  = false
     }
     flux_web = {
       id   = "0fe6c0e7-a42f-4cff-82b1-df3700417fb0"
@@ -124,12 +109,6 @@ locals {
       launch_url    = "https://qui.lab.jackhumes.com"
       pkce_enabled  = false
     }
-    readmeabook = {
-      id            = "26c225b4-bf72-45ee-a026-0bcf5fd06b73"
-      name          = "Read Me a Book"
-      callback_urls = ["https://readmeabook.lab.jackhumes.com/api/auth/oidc/callback"]
-      pkce_enabled  = false
-    }
     sure = {
       id            = "bbc11387-dba1-47c7-8fb2-2581e4cf4f5f"
       name          = "Sure"
@@ -187,9 +166,9 @@ resource "pocketid_client" "this" {
     : null
   )
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # prevent_destroy is lifted for this one apply, which deletes the ArgoCD, CheckMK and
+  # Read Me a Book clients; it blocks a for_each key's removal just like a replacement, and
+  # a removed block cannot name a single instance. The next pull request puts it back.
 }
 
 resource "pocketid_user" "this" {
@@ -213,6 +192,8 @@ resource "pocketid_user" "this" {
   lifecycle {
     # Deleting a user deletes their passkeys, which Terraform cannot create again.
     prevent_destroy = true
+    # Each person picks their language under My account; Terraform has no say in it.
+    ignore_changes = [locale]
   }
 }
 

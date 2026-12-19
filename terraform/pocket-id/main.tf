@@ -166,9 +166,12 @@ resource "pocketid_client" "this" {
     : null
   )
 
-  # prevent_destroy is lifted for this one apply, which deletes the ArgoCD, CheckMK and
-  # Read Me a Book clients; it blocks a for_each key's removal just like a replacement, and
-  # a removed block cannot name a single instance. The next pull request puts it back.
+  # Also blocks removing a key from local.clients. To retire a client, drop its key and lift
+  # this in the same pull request, then restore it in the next one (as #959 and its
+  # follow-up did): a removed block cannot name a single for_each instance.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "pocketid_user" "this" {

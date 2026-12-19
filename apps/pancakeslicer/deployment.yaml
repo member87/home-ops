@@ -1,0 +1,86 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pancakeslicer
+  namespace: pancakeslicer
+  labels:
+    app: pancakeslicer
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: pancakeslicer
+  template:
+    metadata:
+      labels:
+        app: pancakeslicer
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pancakeslicer
+          image: zimengxiong/pancakeslicer:0.5.15
+          ports:
+            - containerPort: 6868
+              name: http
+              protocol: TCP
+          env:
+            - name: TZ
+              value: "Europe/London"
+            - name: ORCA_WEB_MAX_JOBS
+              value: "2"
+            - name: PANCAKE_STAGE_CACHE_MAX_MB
+              value: "1024"
+            # Only the Bambu P2S; `lan` would let the UI reach any private address.
+            - name: ORCA_WEB_PRINTER_NETWORK
+              value: "192.168.1.145/32"
+            # Traefik pods: trust their X-Forwarded-For and the public host name.
+            - name: ORCA_WEB_TRUSTED_PROXIES
+              value: "10.244.0.0/16"
+            - name: ORCA_WEB_ALLOWED_HOSTS
+              value: "pancakeslicer.lab.jackhumes.com"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "8Gi"
+              cpu: "4000m"
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: pancakeslicer-data

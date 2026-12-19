@@ -1,0 +1,13 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: pancakeslicer-cert
+  namespace: pancakeslicer
+spec:
+  secretName: pancakeslicer-tls
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer
+  dnsNames:
+    - pancakeslicer.lab.jackhumes.com

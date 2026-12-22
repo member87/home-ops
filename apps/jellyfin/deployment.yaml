@@ -132,7 +132,7 @@ spec:
               memory: 64Mi
       containers:
         - name: jellyfin
-          image: lscr.io/linuxserver/jellyfin:12.4ubu2604-ls64
+          image: lscr.io/linuxserver/jellyfin:12.4ubu2604-ls65
           ports:
             - containerPort: 8096
               name: http

@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: pancakeslicer
-          image: zimengxiong/pancakeslicer:0.5.15
+          image: zimengxiong/pancakeslicer:0.6.0
           ports:
             - containerPort: 6868
               name: http

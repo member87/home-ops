@@ -111,7 +111,7 @@ spec:
     spec:
       containers:
         - name: shelfmark
-          image: ghcr.io/calibrain/shelfmark:v1.8.0
+          image: ghcr.io/calibrain/shelfmark:v1.9.1
           ports:
             - containerPort: 8084
               name: http

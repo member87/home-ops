@@ -111,7 +111,7 @@ spec:
               memory: "320Mi"
               cpu: "160m"
             limits:
-              memory: "2Gi"
+              memory: "2560Mi"
               cpu: "2000m"
       volumes:
         - name: sabnzbd-config

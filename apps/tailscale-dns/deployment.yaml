@@ -33,7 +33,7 @@ spec:
         - name: tailscale
           resources:
             limits:
-              memory: 64Mi
+              memory: 128Mi
             requests:
               memory: 48Mi
               cpu: 10m

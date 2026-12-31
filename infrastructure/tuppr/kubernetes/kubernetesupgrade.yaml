@@ -11,7 +11,7 @@ metadata:
 spec:
   kubernetes:
     # renovate: datasource=github-releases depName=kubernetes/kubernetes
-    version: v1.37.2
+    version: v1.37.4
   healthChecks:
     - description: every node Ready
       apiVersion: v1

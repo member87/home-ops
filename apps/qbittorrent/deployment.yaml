@@ -110,7 +110,7 @@ spec:
               memory: 128Mi
       containers:
         - name: gluetun
-          image: qmcgaw/gluetun:v3.41.3
+          image: qmcgaw/gluetun:v3.41.4
           securityContext:
             capabilities:
               add:
